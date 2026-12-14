@@ -181,6 +181,26 @@ export function loadAnnualMean(y: number): Promise<Float32Array> {
   return p;
 }
 
+/** India's outline and internal state lines (flat [lon, lat, ...] arrays), from pipeline/build_boundaries.py. */
+export interface Boundaries {
+  source: string;
+  outline: number[][];
+  states: number[][];
+}
+let boundariesP: Promise<Boundaries | null> | null = null;
+/** Boundary lines ship with the app (web/public/geo); null if they can't be loaded (the map then draws without them). */
+export function loadBoundaries(): Promise<Boundaries | null> {
+  boundariesP ??= fetch(import.meta.env.BASE_URL + 'geo/india-boundaries.json')
+    .then((r) => (r.ok ? (r.json() as Promise<Boundaries>) : null))
+    .then((b) => (b && Array.isArray(b.outline) && Array.isArray(b.states) ? b : null))
+    .catch(() => null) // network error, or not JSON (e.g. an HTML error page)
+    .then((b) => {
+      if (!b) boundariesP = null; // retry on a later visit
+      return b;
+    });
+  return boundariesP;
+}
+
 let normalsP: Promise<Float32Array | null> | null = null;
 /** maps/normals.bin, or null if not built (then the caller falls back to the series' own 1971–2020). */
 export function loadNormals(): Promise<Float32Array | null> {

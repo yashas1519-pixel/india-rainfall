@@ -8,8 +8,9 @@
   } from '../lib/colors';
   import {
     annualDeparture, dateFromIndex, MEAN_YEARS, dayIndex, daysInMonth, DEPARTURE_LABEL, departureCategory, fmtMm, fmtPct, formatDate, INTENSITY_LABEL,
-    intensityOf, MISSING, MONTHS,
+    intensityOf, MIN_ANNUAL_MEAN, MISSING, MONTHS,
   } from '../lib/domain';
+  import { dilate, parseColor, rasterize, type RGBA } from '../lib/smooth';
 
   type Mode = MapMode;
   const mode = $derived(app.mapMode); // in app state so links can open a given map (?map=year-vs-mean)
@@ -117,7 +118,11 @@
       r0 = Math.min(r0, g.rowOf[i]); r1 = Math.max(r1, g.rowOf[i]);
       c0 = Math.min(c0, g.colOf[i]); c1 = Math.max(c1, g.colOf[i]);
     }
-    const midLat = g.spec.lat0 + ((r0 + r1) / 2) * g.spec.step;
+    // also fit India's whole outline (islands and the far north have few or no grid cells): 68.0-97.5°E, 6.6-37.2°N
+    const { lat0, lon0, step } = g.spec;
+    r0 = Math.min(r0, Math.floor((6.6 - lat0) / step)); r1 = Math.max(r1, Math.ceil((37.2 - lat0) / step));
+    c0 = Math.min(c0, Math.floor((68.0 - lon0) / step)); c1 = Math.max(c1, Math.ceil((97.5 - lon0) / step));
+    const midLat = lat0 + ((r0 + r1) / 2) * step;
     return { r0, r1, c0, c1, kx: Math.cos((midLat * Math.PI) / 180) };
   })();
 
@@ -135,6 +140,90 @@
   });
   const xOf = (col: number) => proj.ox + (col - bounds.c0) * proj.sx;
   const yOf = (row: number) => proj.oy + (bounds.r1 - row) * proj.sy;
+
+  // ------------------------------------------------------------ smooth shading + Survey of India boundaries
+  const smooth = $derived(app.mapStyle === 'smooth');
+  let geo = $state.raw<data.Boundaries | null>(null);
+  data.loadBoundaries().then((b) => (geo = b));
+
+  // Cells outside IMD's land grid may be filled from neighbours (so shading reaches the coast); land cells without
+  // data for the period never are, and their pixels stay unshaded.
+  const outsideGrid = (() => {
+    const m = new Uint8Array(g.spec.nlat * g.spec.nlon);
+    for (let k = 0; k < m.length; k++) m[k] = g.index[k] < 0 ? 1 : 0;
+    return m;
+  })();
+
+  /** The period's values on the full lat x lon grid (NaN = no data), grown 2 cells past the coast. */
+  const field = $derived.by(() => {
+    if (!smooth || !values) return null;
+    const { nlat, nlon } = g.spec;
+    const f = new Float32Array(nlat * nlon).fill(NaN);
+    const blank = new Uint8Array(nlat * nlon);
+    for (let i = 0; i < g.nCells; i++) {
+      const x = values[i], k = g.rowOf[i] * nlon + g.colOf[i];
+      const mn = dep ? (means?.[i] ?? NaN) : NaN;
+      if (x === MISSING || (dep && !(mn >= MIN_ANNUAL_MEAN))) {
+        blank[k] = 1;
+        continue;
+      }
+      // unrounded % departure, so class edges fall in the right place between cells
+      f[k] = dep ? ((x - mn) / mn) * 100 : x;
+    }
+    return { values: dilate(f, nlat, nlon, 2, outsideGrid), blank };
+  });
+
+  const palette = new Map<string, RGBA>();
+  const rgba = (css: string) => palette.get(css) ?? palette.set(css, parseColor(css)).get(css)!;
+  /** Colour for an interpolated value: the same categories and steps as the grid squares. */
+  function smoothColor(v: number): RGBA | null {
+    if (dep) return rgba(DEPARTURE_COLORS[departureCategory(Math.round(v))]);
+    if (mode === 'day') {
+      const c = intensityColor(Math.round(v));
+      return c ? rgba(c) : null;
+    }
+    return rgba(mmStepColor(v, mode === 'month' ? MONTH_STEPS : YEAR_STEPS));
+  }
+
+  /** The shaded raster for the current field and map size (recomputed only when those change, not on hover). */
+  const shade = $derived.by(() => {
+    const f = field;
+    if (!f || W < 10 || H < 10) return null;
+    const { sx, sy, ox, oy } = proj, { r0, r1, c0, c1 } = bounds;
+    const x0 = Math.floor(ox), y0 = Math.floor(oy);
+    const cw = Math.ceil(ox + (c1 - c0 + 1) * sx) - x0, ch = Math.ceil(oy + (r1 - r0 + 1) * sy) - y0;
+    const k = Math.min(window.devicePixelRatio || 1, 1.5); // raster pixels per CSS pixel
+    const w = Math.max(1, Math.round(cw * k)), h = Math.max(1, Math.round(ch * k));
+    const px = rasterize(f.values, g.spec.nlat, g.spec.nlon, w, h, {
+      col0: c0 - 0.5 + (x0 - ox) / sx, dcol: cw / w / sx,
+      row0: r1 + 0.5 - (y0 - oy) / sy, drow: -(ch / h) / sy,
+    }, smoothColor, f.blank);
+    const img = document.createElement('canvas');
+    img.width = w;
+    img.height = h;
+    img.getContext('2d')!.putImageData(new ImageData(px, w, h), 0, 0);
+    return { img, x: x0, y: y0, w: cw, h: ch };
+  });
+
+  /** India's outline (for clipping and the border line) and the state lines, projected to the canvas. */
+  const geoPaths = $derived.by(() => {
+    const b = geo;
+    if (!b || W < 10 || H < 10) return null;
+    const { sx, sy, ox, oy } = proj, { lon0, lat0, step } = g.spec, { c0, r1 } = bounds;
+    const toPath = (lines: number[][], close: boolean) => {
+      const p = new Path2D();
+      for (const l of lines) {
+        for (let i = 0; i < l.length; i += 2) {
+          const x = ox + ((l[i] - lon0) / step - c0 + 0.5) * sx, y = oy + (r1 - (l[i + 1] - lat0) / step + 0.5) * sy;
+          if (i) p.lineTo(x, y);
+          else p.moveTo(x, y);
+        }
+        if (close) p.closePath();
+      }
+      return p;
+    };
+    return { outline: toPath(b.outline, true), states: toPath(b.states, false) };
+  });
 
   function cellAtPx(px: number, py: number): { row: number; col: number; id: number | null } {
     const col = bounds.c0 + Math.floor((px - proj.ox) / proj.sx);
@@ -259,20 +348,55 @@
     const v = values;
     const { sx, sy } = proj;
     const w = Math.ceil(sx * dpr + 0.5) / dpr, h = Math.ceil(sy * dpr + 0.5) / dpr;
-    // cells, batched by colour
-    const byColor = new Map<string, number[]>();
-    for (let i = 0; i < g.nCells; i++) {
-      const c = v ? colorOf(v, i) : 'rgba(255,255,255,0.08)';
-      if (!c) continue;
-      let arr = byColor.get(c);
-      if (!arr) byColor.set(c, (arr = []));
-      arr.push(i);
+    const gp = geoPaths;
+    if (smooth) {
+      // land first (so areas without data still read as India), then the shading clipped to the outline
+      if (gp) {
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fill(gp.outline, 'evenodd');
+      }
+      const sh = shade;
+      if (sh) {
+        ctx.save();
+        if (gp) ctx.clip(gp.outline, 'evenodd');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(sh.img, sh.x, sh.y, sh.w, sh.h);
+        ctx.restore();
+      }
+    } else {
+      // grid squares, batched by colour
+      const byColor = new Map<string, number[]>();
+      for (let i = 0; i < g.nCells; i++) {
+        const c = v ? colorOf(v, i) : 'rgba(255,255,255,0.08)';
+        if (!c) continue;
+        let arr = byColor.get(c);
+        if (!arr) byColor.set(c, (arr = []));
+        arr.push(i);
+      }
+      for (const [c, ids] of byColor) {
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        for (const i of ids) ctx.rect(xOf(g.colOf[i]), yOf(g.rowOf[i]), w, h);
+        ctx.fill();
+      }
     }
-    for (const [c, ids] of byColor) {
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      for (const i of ids) ctx.rect(xOf(g.colOf[i]), yOf(g.rowOf[i]), w, h);
-      ctx.fill();
+    // Survey of India boundaries: state lines, then India's border on top (each with a dark halo for contrast)
+    if (gp) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,20,28,0.55)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke(gp.states);
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke(gp.states);
+      ctx.strokeStyle = 'rgba(0,20,28,0.55)';
+      ctx.lineWidth = 3.2;
+      ctx.stroke(gp.outline);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke(gp.outline);
     }
     const ring = (id: number, r: number, width: number) => {
       const cx = xOf(g.colOf[id]) + sx / 2, cy = yOf(g.rowOf[id]) + sy / 2;
@@ -292,7 +416,7 @@
     };
     // region focus: dim everything else (strong), then trace the outer edges of the cell set with a glow
     const f = focus;
-    if (f && f.cells.size) {
+    if (f && f.cells.size && (f.strong || !smooth)) {
       if (f.strong) {
         ctx.fillStyle = 'rgba(8,26,32,0.38)';
         ctx.beginPath();
@@ -407,7 +531,7 @@
         {/if}
       </div>
       <p id="map-info" class="caption" aria-live="polite">
-        {#if kb && info}{info.text}{:else}IMD data grid only, not a political map. Each cell is a ~27 km average.{/if}
+        {#if kb && info}{info.text}{:else if smooth}Boundaries: Survey of India. Colours are smoothed between IMD's ~27 km grid points.{:else}Each square is one IMD grid cell (~27 km average). Boundaries: Survey of India.{/if}
       </p>
     </div>
 
@@ -428,7 +552,12 @@
           starts in {firstComparable}.
         </p>
       {/if}
-      <p class="hint">Click a cell to open it in Overview.</p>
+      <div class="seg glass style-seg" role="group" aria-label="Map style">
+        {#each [['smooth', 'Smooth'], ['grid', 'Grid']] as [k, label]}
+          <button type="button" aria-pressed={app.mapStyle === k} onclick={() => (app.mapStyle = k as 'smooth' | 'grid')}>{label}</button>
+        {/each}
+      </div>
+      <p class="hint">Click the map to open that place in Overview.</p>
     </aside>
   </div>
 </section>
@@ -601,6 +730,9 @@
   .headline strong {
     font-size: 22px;
     color: #f8a868;
+  }
+  .style-seg {
+    margin-top: 16px;
   }
   .hint {
     margin-top: 14px;

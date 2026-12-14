@@ -101,18 +101,19 @@
           District and state rainfall averages are a database derived from ODbL data and are published under ODbL 1.0.
         </li>
         <li>
-          Boundaries are used only to compute the averages; they are not drawn. The map shows IMD's grid cells, and a selected
-          district or state is highlighted by its own cells.
+          Map boundaries (India's border and state lines): Survey of India (indiamaps.gov.in, 2018), as republished by DataMeet.
+          The Jammu &amp; Kashmir / Ladakh line (2019) is taken from the DataMeet state boundaries above.
         </li>
         <li>Typeface: Plus Jakarta Sans, SIL Open Font License 1.1.</li>
       </ul>
 
       <h2 class="gap">Map disclaimer</h2>
       <p>
-        This is not a political map. It draws no international, state or district boundary lines: it shows only the
-        0.25° rainfall grid cells for which IMD provides data, so its shape is IMD's data coverage. District and state
-        figures are averages of the grid cells that fall inside them. For India's official boundaries, refer to the
-        Survey of India.
+        India's external boundary and the state boundaries are drawn from Survey of India's boundary data, simplified to
+        about 1 km, far finer than the 27 km rainfall grid. The smooth colours are interpolated between IMD's 0.25° grid
+        points and clipped to India's outline; switch the map to <em>Grid</em> to see the grid cells themselves. All
+        figures (cell values, counts, district and state averages) come from the grid cells, not from the smoothing.
+        For India's authoritative boundaries, refer to the Survey of India.
       </p>
     </article>
   </div>

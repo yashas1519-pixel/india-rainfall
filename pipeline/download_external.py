@@ -1,4 +1,4 @@
-"""Download the boundary and place-name inputs used by build_regions.py and build_places.py.
+"""Download the boundary and place-name inputs used by build_regions.py, build_places.py and build_boundaries.py.
 
 Usage:
     python3 -I pipeline/download_external.py              # into ./external (skips files already there)
@@ -8,6 +8,7 @@ Writes:
     external/geoboundaries/IND-ADM2.geojson              districts, full resolution (geoBoundaries gbOpen, ODbL 1.0)
     external/geoboundaries/IND-ADM1_simplified.geojson   states/UTs (geoBoundaries gbOpen via DataMeet, CC BY 2.5 IN)
     external/geonames/IN.txt                             GeoNames India dump (CC BY 4.0)
+    external/soi/{IndiaBoundary,StateBoundary}.*         Survey of India boundaries (2018), as republished by DataMeet
 
 geoBoundaries publishes new snapshots from time to time, so the download URL is looked up through its
 API on every run. The published site was built from the snapshot dated Nov 2026 (735 districts, 36 states/UTs).
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HEADERS = {"User-Agent": "india-rainfall-pipeline/1.0"}
 GB_API = "https://www.geoboundaries.org/api/current/gbOpen/IND/{level}/"
 GEONAMES_ZIP = "https://download.geonames.org/export/dump/IN.zip"
+SOI_BASE = "https://raw.githubusercontent.com/datameet/maps/master/Survey-of-India-Index-Maps/{name}/{name}.{ext}"
 
 
 def fetch(url: str, timeout: int = 600) -> bytes:
@@ -84,6 +86,19 @@ def geonames(out: Path, dry: bool) -> None:
     print(f"  {rows:,} rows")
 
 
+def soi(out: Path, dry: bool) -> None:
+    """Survey of India's India and state boundary shapefiles (Web Mercator), used for the map's border and state lines."""
+    for name in ("IndiaBoundary", "StateBoundary"):
+        for ext in ("shp", "shx", "dbf", "prj", "cpg"):
+            dest = out / "soi" / f"{name}.{ext}"
+            url = SOI_BASE.format(name=name, ext=ext)
+            if dest.exists() and not dry:
+                continue
+            print(f"{dest.name}: {url}")
+            if not dry:
+                write(dest, fetch(url))
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", default="external", help="output folder (default: external)")
@@ -93,6 +108,7 @@ def main(argv: list[str]) -> int:
     geoboundaries(out, "ADM2", "gjDownloadURL", "IND-ADM2.geojson", args.dry_run)
     geoboundaries(out, "ADM1", "simplifiedGeometryGeoJSON", "IND-ADM1_simplified.geojson", args.dry_run)
     geonames(out, args.dry_run)
+    soi(out, args.dry_run)
     return 0
 
 

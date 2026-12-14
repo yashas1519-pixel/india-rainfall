@@ -43,7 +43,8 @@ It's a free static website with no server and no login.
 - **Views:**
   - **Overview:** the day, a 7-day strip, the month's numbers, and district/state/India cards.
   - **Trends:** monthly bars against normal, 125 years of annual totals, and a calendar heat-map of every day.
-  - **Map:** rain across India for a day, month or year; pick any year from the dropdown between the ‹ › arrows.
+  - **Map:** rain across India for a day, month or year, smoothly shaded and drawn with Survey of India's national and
+    state boundaries (switch to **Grid** for the raw 27 km cells); pick any year from the dropdown between the ‹ › arrows.
     In Year mode, **vs 100-yr mean** colours each cell by how far its annual total was from its average over the 100 years
     before that year (from 2001, when 100 earlier years exist). Link straight to it with
     `?view=map&map=year-vs-mean&date=2025-12-31`.
@@ -142,6 +143,7 @@ Then run these in order from the repository root:
 | 3. Cells, maps, all-India | `python3 -I pipeline/build_shards.py` | ~1 min | `data/v2025/` |
 | 4. Districts and states | `python3 -I pipeline/build_regions.py` | ~30 s | `data/v2025/regions/` |
 | 5. Place search | `python3 -I pipeline/build_places.py` | ~15 s | `data/v2025/places/` |
+| 5b. Map boundaries (only if they change) | `python3 -I pipeline/build_boundaries.py` | ~40 s | `web/public/geo/india-boundaries.json` (committed) |
 | 6. Check everything | `python3 -I pipeline/verify.py` | ~10 s | exits 0 if all checks pass |
 
 Notes:
@@ -241,8 +243,10 @@ These folders are created by the build and are not in git: `raw/`, `external/`, 
   - The source contains a placeholder "district" for Gilgit-Baltistan and Aksai Chin. It's never shown, and its cells count towards Ladakh.
 - **Revisions:** IMD may revise recent years (2025). The pipeline can be re-run to pick up new files.
 
-**Map disclaimer:** this is not a political map. It draws no international, state or district boundary lines; it shows only
-the grid cells for which IMD provides data. For India's official boundaries, refer to the Survey of India.
+**Map boundaries:** India's external boundary and the state lines come from Survey of India's boundary data (2018, via
+DataMeet), simplified to ~1 km; the Jammu & Kashmir / Ladakh line (2019) comes from the DataMeet state file. The smooth
+colours are interpolated between grid points and clipped to that outline; every number (cell values, counts, averages) comes
+from the grid cells themselves. For India's authoritative boundaries, refer to the Survey of India.
 
 ## Updating for a new year
 
@@ -261,6 +265,7 @@ When IMD publishes a new year (e.g. 2026):
 | Daily gridded rainfall, 0.25°, 1901–2025 | [India Meteorological Department, Pune](https://imdpune.gov.in/cmpg/Griddata/Rainfall_25_NetCDF.html) | Free download from IMD, subject to IMD's terms and disclaimer. Please cite the paper below |
 | District boundaries (ADM2, 2021) | [geoBoundaries gbOpen IND](https://www.geoboundaries.org/), from Pathways Data Pvt. Ltd. and the Local Government Directory | ODbL 1.0 |
 | State boundaries (ADM1) | DataMeet India community, via geoBoundaries | CC BY 2.5 IN |
+| Map border and state lines | [Survey of India](https://indiamaps.gov.in/soiapp/) (2018), via [DataMeet](https://github.com/datameet/maps/tree/master/Survey-of-India-Index-Maps) | Survey of India's terms |
 | Place names | [GeoNames](https://www.geonames.org/) | CC BY 4.0 |
 | Typeface | Plus Jakarta Sans | SIL Open Font License 1.1 |
 
