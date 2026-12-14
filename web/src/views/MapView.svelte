@@ -3,15 +3,26 @@
   import { cellLat, cellLon } from '../lib/grid';
   import { app, placeData } from '../lib/state.svelte';
   import { regionTitle, type RegionInfo } from '../lib/regions';
-  import { INTENSITY_LEGEND, intensityColor, mmStepColor, MONTH_STEPS, stepLegend, YEAR_STEPS } from '../lib/colors';
-  import { dateFromIndex, dayIndex, daysInMonth, fmtMm, formatDate, INTENSITY_LABEL, intensityOf, MISSING, MONTHS } from '../lib/domain';
+  import {
+    DEPARTURE_COLORS, DEPARTURE_LEGEND, INTENSITY_LEGEND, intensityColor, MISSING_FILL, mmStepColor, MONTH_STEPS, stepLegend, YEAR_STEPS,
+  } from '../lib/colors';
+  import {
+    annualDeparture, dateFromIndex, MEAN_YEARS, dayIndex, daysInMonth, DEPARTURE_LABEL, departureCategory, fmtMm, fmtPct, formatDate, INTENSITY_LABEL,
+    intensityOf, MISSING, MONTHS,
+  } from '../lib/domain';
 
   type Mode = 'day' | 'month' | 'year';
   let mode = $state<Mode>('day');
+  /** Year mode only: plain totals, or each cell's departure from its 100-year mean. */
+  let show = $state<'total' | 'mean'>('total');
+  const dep = $derived(mode === 'year' && show === 'mean');
+  const period = $derived(data.meanPeriod(dateFromIndex(app.day).y)); // the 100 years before the selected year
+  const firstComparable = data.meta.first_year + MEAN_YEARS;
   const sel = $derived(dateFromIndex(app.day));
 
   // ------------------------------------------------------------ load the field for the period
   let values = $state.raw<Uint16Array | null>(null);
+  let means = $state.raw<Float32Array | null>(null); // per-cell 100-year mean (mm), loaded for the "vs mean" map
   let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
   let token = 0;
 
@@ -20,10 +31,12 @@
     const t = ++token;
     status = 'loading';
     const p = m === 'day' ? data.loadDayMap(day) : m === 'month' ? data.loadMonthMap(y, mo) : data.loadYearMap(y);
-    p.then(
-      (v) => {
+    const withMean = dep && data.meanPeriod(y) != null;
+    Promise.all([p, withMean ? data.loadAnnualMean(y) : null]).then(
+      ([v, mn]) => {
         if (t !== token) return;
         values = v;
+        means = mn;
         status = 'ready';
       },
       (e) => {
@@ -35,19 +48,48 @@
   });
 
   const title = $derived(
-    mode === 'day' ? `Rainfall on ${formatDate(app.day, 'long')}` : mode === 'month' ? `${MONTHS[sel.m - 1]} ${sel.y} total` : `${sel.y} annual total`,
+    mode === 'day'
+      ? `Rainfall on ${formatDate(app.day, 'long')}`
+      : mode === 'month'
+        ? `${MONTHS[sel.m - 1]} ${sel.y} total`
+        : dep
+          ? period
+            ? `${sel.y} annual total against the 100 years before it (${period[0]}–${period[1]})`
+            : `${sel.y}: no 100-year comparison (the record starts in ${data.meta.first_year})`
+          : `${sel.y} annual total`,
   );
   const legend = $derived(
-    mode === 'day'
+    dep
+      ? DEPARTURE_LEGEND
+      : mode === 'day'
       ? INTENSITY_LEGEND.map((l) => ({ label: l.label.replace(' rain', ''), color: l.color }))
       : stepLegend(mode === 'month' ? MONTH_STEPS : YEAR_STEPS),
   );
 
-  function colorOf(v: number): string | null {
-    if (v === MISSING) return null;
-    if (mode === 'day') return intensityColor(v);
-    return mmStepColor(v, mode === 'month' ? MONTH_STEPS : YEAR_STEPS);
+  const pctOf = (i: number) => (values && means ? annualDeparture(values[i], means[i]) : null);
+
+  function colorOf(v: Uint16Array, i: number): string | null {
+    if (v[i] === MISSING) return null;
+    if (dep) {
+      const p = pctOf(i);
+      return p == null ? MISSING_FILL : DEPARTURE_COLORS[departureCategory(p)];
+    }
+    if (mode === 'day') return intensityColor(v[i]);
+    return mmStepColor(v[i], mode === 'month' ? MONTH_STEPS : YEAR_STEPS);
   }
+
+  /** How many cells (with a reliable mean) were at least 20% below it: IMD's "deficient" line. */
+  const deficit = $derived.by(() => {
+    if (!dep || !values || !means || status !== 'ready') return null;
+    let low = 0, n = 0;
+    for (let i = 0; i < values.length; i++) {
+      const p = annualDeparture(values[i], means[i]);
+      if (p == null) continue;
+      n++;
+      if (p <= -20) low++;
+    }
+    return n ? { low, n, pct: Math.round((low / n) * 100) } : null;
+  });
   const mmOf = (v: number) => (mode === 'day' ? v / 10 : v);
 
   function stepPeriod(n: number) {
@@ -106,6 +148,7 @@
 
   // ------------------------------------------------------------ hover / keyboard cursor
   let hover = $state<{ id: number; x: number; y: number } | null>(null);
+  let tipW = $state(230);
   let kb = $state<{ row: number; col: number } | null>(null);
   let dwell = 0;
 
@@ -162,7 +205,12 @@
     const lat = cellLat(g, id), lon = cellLon(g, id);
     const v = values ? values[id] : MISSING;
     let val = 'no data';
-    if (v !== MISSING) {
+    if (dep && v !== MISSING) {
+      const p = pctOf(id), mean = means?.[id];
+      val = p == null
+        ? `${fmtMm(v, 0)} mm · ${period ? 'no reliable 100-year record here' : 'no 100-year comparison'}`
+        : `${fmtMm(v, 0)} mm, 100-yr mean ${fmtMm(mean!, 0)} · ${fmtPct(p)} ${DEPARTURE_LABEL[departureCategory(p)]}`;
+    } else if (v !== MISSING) {
       const mm = mmOf(v);
       val = mode === 'day' ? `${fmtMm(mm)} mm · ${INTENSITY_LABEL[intensityOf(mm)]}` : `${fmtMm(mm, 0)} mm`;
     }
@@ -207,7 +255,7 @@
     // cells, batched by colour
     const byColor = new Map<string, number[]>();
     for (let i = 0; i < g.nCells; i++) {
-      const c = v ? colorOf(v[i]) : 'rgba(255,255,255,0.08)';
+      const c = v ? colorOf(v, i) : 'rgba(255,255,255,0.08)';
       if (!c) continue;
       let arr = byColor.get(c);
       if (!arr) byColor.set(c, (arr = []));
@@ -288,6 +336,13 @@
           <button type="button" aria-pressed={mode === k} onclick={() => (mode = k as Mode)}>{label}</button>
         {/each}
       </div>
+      {#if mode === 'year'}
+        <div class="seg glass" role="group" aria-label="Show">
+          {#each [['total', 'Total'], ['mean', 'vs 100-yr mean']] as [k, label]}
+            <button type="button" aria-pressed={show === k} onclick={() => (show = k as 'total' | 'mean')}>{label}</button>
+          {/each}
+        </div>
+      {/if}
       <div class="steps">
         <button class="glass step" type="button" aria-label="Previous {mode}" onclick={() => stepPeriod(-1)}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
@@ -318,13 +373,15 @@
         ></canvas>
         {#if status === 'loading' && !values}
           <p class="overlay">Loading map…</p>
+        {:else if dep && !period && status === 'ready'}
+          <p class="overlay">The 100-year comparison starts in {firstComparable}</p>
         {:else if status === 'missing'}
           <p class="overlay">No data for this period yet</p>
         {:else if status === 'error'}
           <p class="overlay">Could not load this map.</p>
         {/if}
         {#if hover && info}
-          <div class="tip glass" style:transform="translate({Math.min(hover.x + 14, W - 230)}px, {Math.max(0, hover.y - 46)}px)">
+          <div class="tip glass" bind:clientWidth={tipW} style:transform="translate({Math.max(0, Math.min(hover.x + 14, W - tipW))}px, {Math.max(0, hover.y - 46)}px)">
             {info.text}
           </div>
         {/if}
@@ -335,13 +392,24 @@
     </div>
 
     <aside class="panel glass legend-panel" aria-label="Legend">
-      <h2>{mode === 'day' ? 'Daily rain' : mode === 'month' ? 'Monthly total' : 'Annual total'}</h2>
-      <p class="sub">{mode === 'day' ? 'IMD categories' : 'millimetres'}</p>
+      <h2>{dep ? 'Against the mean' : mode === 'day' ? 'Daily rain' : mode === 'month' ? 'Monthly total' : 'Annual total'}</h2>
+      <p class="sub">{dep ? (period ? `% from the ${period[0]}–${period[1]} mean` : `Available from ${firstComparable}`) : mode === 'day' ? 'IMD categories' : 'millimetres'}</p>
       <ul>
         {#each legend as l}
           <li><i style:background={l.color}></i><span class="tabular">{l.label}</span></li>
         {/each}
       </ul>
+      {#if deficit}
+        <p class="summary">
+          <strong class="tabular">{deficit.low.toLocaleString('en-IN')}</strong> of {deficit.n.toLocaleString('en-IN')} cells
+          ({deficit.pct}%) got at least 20% less rain in {sel.y} than their average over the 100 years before it.
+        </p>
+      {:else if dep && !period}
+        <p class="summary">
+          A year is compared with the 100 years just before it, and the record begins in {data.meta.first_year}, so this view
+          starts in {firstComparable}.
+        </p>
+      {/if}
       <p class="hint">Click a cell to open it in Overview.</p>
     </aside>
   </div>
@@ -376,6 +444,7 @@
     display: flex;
     gap: 10px;
     align-items: center;
+    flex-wrap: wrap;
   }
   .steps {
     display: flex;
@@ -442,7 +511,7 @@
     padding: 7px 11px;
     border-radius: 10px;
     font-size: 12px;
-    white-space: nowrap;
+    max-width: min(300px, 100%);
     pointer-events: none;
   }
   .caption {
@@ -470,6 +539,15 @@
     border-radius: 4px;
     border: 1px solid rgba(255, 255, 255, 0.25);
     flex: none;
+  }
+  .summary {
+    margin-top: 14px;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .summary strong {
+    font-size: 18px;
+    color: #f8a868;
   }
   .hint {
     margin-top: 14px;

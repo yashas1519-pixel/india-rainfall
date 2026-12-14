@@ -1,7 +1,7 @@
 // Shared colour ramps for maps, heat-maps and the date picker.
 // Sequential: one hue (blue), light -> dark. Zero rain is a faint neutral so "dry" differs from "no cell".
 
-import { INTENSITIES, INTENSITY_LABEL, type Intensity } from './domain';
+import { INTENSITIES, INTENSITY_LABEL, type Departure, type Intensity } from './domain';
 
 export const DRY = 'rgba(255, 255, 255, 0.14)';
 export const MISSING_FILL = 'rgba(255, 255, 255, 0.05)';
@@ -59,6 +59,27 @@ export function stepLegend(thresholds: number[]): { label: string; color: string
   });
   return out;
 }
+
+/** Departure from the long-term mean: warm for deficit, neutral for normal, the rain blues for excess. */
+export const DEPARTURE_COLORS: Record<Departure, string> = {
+  no_rain: '#b3261e', // same as large deficient: a whole dry year is only possible on cells already excluded
+  large_deficient: '#b3261e',
+  deficient: '#f08a3c',
+  normal: 'rgba(255, 255, 255, 0.22)',
+  excess: '#84b9f3',
+  large_excess: '#1757ac',
+};
+
+/** Legend rows, driest first. */
+export const DEPARTURE_LEGEND: { key: Departure; label: string; color: string }[] = (
+  [
+    ['large_deficient', 'Large deficient', '≤ −60%'],
+    ['deficient', 'Deficient', '−59% to −20%'],
+    ['normal', 'Normal', '−19% to +19%'],
+    ['excess', 'Excess', '+20% to +59%'],
+    ['large_excess', 'Large excess', '≥ +60%'],
+  ] as const
+).map(([key, name, range]) => ({ key, label: `${name} · ${range}`, color: DEPARTURE_COLORS[key] }));
 
 /** Readable ink on top of a ramp colour (for labels drawn on cells). */
 export const inkOn = (color: string) => (['#e3effd', '#cce3fd', '#84b9f3'].includes(color) ? '#0e2a40' : '#fff');

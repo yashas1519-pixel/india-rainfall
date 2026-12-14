@@ -6,7 +6,7 @@ import { buildGrid, cellKey, locate, type Grid, type GridSpec } from './grid';
 import { KIND_LABEL, indexEntry, type Indexed, type PlaceEntry } from './places';
 import { cleanIndex, findRegion, isPlaceholder, regionCells, type RegionIndex, type RegionInfo, type RegionKey } from './regions';
 import {
-  annualTotals, dateFromIndex, daysInMonth, departureCategory, departurePct, monthStats,
+  annualTotals, cellMeans, dateFromIndex, MEAN_YEARS, meanWindow, daysInMonth, departureCategory, departurePct, monthStats,
   monthlyTotals, normalsFromSeries, valueAt, yearStats, type Departure, type Series,
 } from './domain';
 
@@ -160,6 +160,25 @@ export async function loadYearMap(y: number): Promise<Uint16Array> {
   const n = meta.n_cells, k = y - meta.first_year;
   if ((k + 1) * n > all.length) throw new NotFoundError(`annual ${y}`);
   return all.subarray(k * n, (k + 1) * n);
+}
+
+/** Comparison window for year `y` on the "vs mean" map: the 100 years before it, or null before 2001. */
+export const meanPeriod = (y: number) => meanWindow(y, meta.first_year);
+
+const annualMeans = new Map<number, Promise<Float32Array>>();
+/** Every cell's mean annual total (mm) over the 100 years before `y`, from maps/annual.bin (memoised per year). */
+export function loadAnnualMean(y: number): Promise<Float32Array> {
+  const per = meanPeriod(y);
+  if (!per) return Promise.reject(new NotFoundError(`no ${MEAN_YEARS} years before ${y}`));
+  let p = annualMeans.get(y);
+  if (!p) {
+    p = fetchBin('maps/annual.bin').then((b) =>
+      cellMeans(new Uint16Array(b), meta.n_cells, per[0] - meta.first_year, per[1] - meta.first_year),
+    );
+    p.catch(() => annualMeans.delete(y)); // let a later visit retry
+    annualMeans.set(y, p);
+  }
+  return p;
 }
 
 let normalsP: Promise<Float32Array | null> | null = null;
