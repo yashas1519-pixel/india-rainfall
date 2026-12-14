@@ -99,7 +99,14 @@
       const t = y * 12 + (m - 1) + n, ny = Math.floor(t / 12), nm = (t % 12) + 1;
       return app.setDay(dayIndex(ny, nm, Math.min(d, daysInMonth(ny, nm))));
     }
-    app.setDay(dayIndex(y + n, m, Math.min(d, daysInMonth(y + n, m))));
+    setYear(y + n);
+  }
+
+  /** Jump to a year, keeping the month and day (clamped, e.g. 29 Feb -> 28 Feb). */
+  const years = [...data.meta.years_present].reverse(); // newest first
+  function setYear(y: number) {
+    const { m, d } = sel;
+    app.setDay(dayIndex(y, m, Math.min(d, daysInMonth(y, m))));
   }
 
   // ------------------------------------------------------------ projection
@@ -353,6 +360,13 @@
         <button class="glass step" type="button" aria-label="Previous {mode}" onclick={() => stepPeriod(-1)}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
         </button>
+        <label class="glass year-pick">
+          <select aria-label="Year" value={sel.y} onchange={(e) => setYear(Number(e.currentTarget.value))}>
+            {#each years as y (y)}
+              <option value={y} disabled={dep && y < firstComparable}>{y}</option>
+            {/each}
+          </select>
+        </label>
         <button class="glass step" type="button" aria-label="Next {mode}" onclick={() => stepPeriod(1)}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
         </button>
@@ -452,7 +466,33 @@
   }
   .steps {
     display: flex;
+    align-items: center;
     gap: 6px;
+  }
+  .year-pick {
+    display: grid;
+    height: 38px;
+    border-radius: 999px;
+  }
+  .year-pick select {
+    appearance: none;
+    height: 100%;
+    padding: 0 30px 0 16px;
+    border: 0;
+    border-radius: 999px;
+    color: inherit;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    background: transparent
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      no-repeat right 11px center;
+  }
+  .year-pick option {
+    color: #10343a;
+    background: #fff;
   }
   .step {
     display: grid;
