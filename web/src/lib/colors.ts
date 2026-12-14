@@ -70,16 +70,16 @@ export const DEPARTURE_COLORS: Record<Departure, string> = {
   large_excess: '#1757ac',
 };
 
-/** Legend rows, driest first. */
-export const DEPARTURE_LEGEND: { key: Departure; label: string; color: string }[] = (
+/** Legend rows, driest first: the IMD category and its % range (shown on a second line). */
+export const DEPARTURE_LEGEND: { key: Departure; label: string; range: string; color: string }[] = (
   [
-    ['large_deficient', 'Large deficient', '≤ −60%'],
+    ['large_deficient', 'Large deficient', '≤\u00a0−60%'],
     ['deficient', 'Deficient', '−59% to −20%'],
     ['normal', 'Normal', '−19% to +19%'],
     ['excess', 'Excess', '+20% to +59%'],
-    ['large_excess', 'Large excess', '≥ +60%'],
+    ['large_excess', 'Large excess', '≥\u00a0+60%'],
   ] as const
-).map(([key, name, range]) => ({ key, label: `${name} · ${range}`, color: DEPARTURE_COLORS[key] }));
+).map(([key, label, range]) => ({ key, label, range, color: DEPARTURE_COLORS[key] }));
 
 /** Readable ink on top of a ramp colour (for labels drawn on cells). */
 export const inkOn = (color: string) => (['#e3effd', '#cce3fd', '#84b9f3'].includes(color) ? '#0e2a40' : '#fff');

@@ -28,7 +28,7 @@ land = np.flatnonzero(grid >= 0)
 cells = []
 for g in land:
     i = grid[g]
-    # <100 mm/yr means are border cells with near-empty data (e.g. along Bangladesh), not real deserts
+    # <100 mm/yr means are 10 edge cells in the northeast with near-empty data (means of 9-24 mm), not real deserts
     if np.isnan(dep[i]) or mean[i] < 100:
         continue
     cells.append([round(LAT0 + (g // NLON) * STEP, 2), round(LON0 + (g % NLON) * STEP, 2),

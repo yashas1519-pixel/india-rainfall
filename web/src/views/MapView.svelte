@@ -402,7 +402,10 @@
       <p class="sub">{dep ? (period ? `% from the ${period[0]}–${period[1]} mean` : `Available from ${firstComparable}`) : mode === 'day' ? 'IMD categories' : 'millimetres'}</p>
       <ul>
         {#each legend as l}
-          <li><i style:background={l.color}></i><span class="tabular">{l.label}</span></li>
+          <li>
+            <i style:background={l.color}></i>
+            <span class="tabular">{l.label}{#if 'range' in l}<small>{l.range}</small>{/if}</span>
+          </li>
         {/each}
       </ul>
       {#if dep && !period}
@@ -533,6 +536,11 @@
     align-items: center;
     gap: 10px;
     font-size: 13px;
+  }
+  .legend-panel small {
+    display: block;
+    font-size: 11.5px;
+    color: var(--text-2);
   }
   .legend-panel i {
     width: 18px;
