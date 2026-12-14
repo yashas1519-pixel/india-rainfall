@@ -1,0 +1,5 @@
+# Python 3.10+ for the data pipeline (versions used for the published build in comments)
+numpy>=1.24      # 2.2.3
+scipy>=1.10      # 1.17.0  (reads IMD's classic NetCDF files; no netCDF4/xarray needed)
+shapely>=2.0     # 2.1.2   (district/state area weights, place-in-district lookup)
+certifi          # CA bundle for HTTPS downloads on macOS python.org builds

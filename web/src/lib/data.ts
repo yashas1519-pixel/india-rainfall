@@ -1,0 +1,341 @@
+// Data layer: loads shards from /data/v2025 (see pipeline/FORMAT.md), gunzips them in the
+// browser, caches decoded arrays in an LRU, dedupes in-flight requests, and exposes
+// the per-location statistics the UI needs. All maths lives in domain.ts.
+
+import { buildGrid, cellKey, locate, type Grid, type GridSpec } from './grid';
+import { KIND_LABEL, indexEntry, type Indexed, type PlaceEntry } from './places';
+import { cleanIndex, findRegion, isPlaceholder, regionCells, type RegionIndex, type RegionInfo, type RegionKey } from './regions';
+import {
+  annualTotals, dateFromIndex, daysInMonth, departureCategory, departurePct, monthStats,
+  monthlyTotals, normalsFromSeries, valueAt, yearStats, type Departure, type Series,
+} from './domain';
+
+export const DATA_VERSION = 'v2025';
+
+export interface Meta {
+  version: string;
+  start: string;
+  end: string;
+  n_days: number;
+  first_year: number;
+  last_year: number;
+  grid: GridSpec;
+  n_cells: number;
+  daily_scale: number;
+  missing: number;
+  years_present: number[];
+  years_partial: Record<string, number>;
+  normal_period: [number, number];
+  normal_years_used: number[];
+  has_regions: boolean;
+  has_places: boolean;
+  built_at: string;
+  source: string;
+  citation: string;
+}
+
+export class NotFoundError extends Error {}
+
+const baseUrl = () => new URL(`data/${DATA_VERSION}/`, document.baseURI);
+
+// ---------------------------------------------------------------- fetch + gunzip + LRU
+
+/** Decoded-bytes LRU. Map iteration order = recency (oldest first). */
+class LRU {
+  private map = new Map<string, ArrayBuffer>();
+  private bytes = 0;
+  constructor(private maxBytes: number) {}
+  get(k: string) {
+    const v = this.map.get(k);
+    if (v) { this.map.delete(k); this.map.set(k, v); }
+    return v;
+  }
+  set(k: string, v: ArrayBuffer) {
+    const old = this.map.get(k);
+    if (old) { this.bytes -= old.byteLength; this.map.delete(k); }
+    this.map.set(k, v);
+    this.bytes += v.byteLength;
+    for (const [key, val] of this.map) {
+      if (this.bytes <= this.maxBytes || this.map.size <= 1) break;
+      this.map.delete(key);
+      this.bytes -= val.byteLength;
+    }
+  }
+}
+
+const cache = new LRU(64 * 1024 * 1024);
+const inflight = new Map<string, Promise<ArrayBuffer>>();
+
+async function gunzipIfNeeded(raw: ArrayBuffer): Promise<ArrayBuffer> {
+  const b = new Uint8Array(raw, 0, Math.min(2, raw.byteLength));
+  // Our shards are gzip inside. If a host already stripped it (or sent it uncompressed), use as-is.
+  if (b[0] !== 0x1f || b[1] !== 0x8b) return raw;
+  const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
+}
+
+/** Fetch a shard path (relative to the data root), decoded. Cached + deduplicated. */
+export function fetchBin(path: string): Promise<ArrayBuffer> {
+  const hit = cache.get(path);
+  if (hit) return Promise.resolve(hit);
+  const pending = inflight.get(path);
+  if (pending) return pending;
+  const p = (async () => {
+    const res = await fetch(new URL(path, baseUrl()));
+    if (res.status === 404) throw new NotFoundError(path);
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    const buf = await gunzipIfNeeded(await res.arrayBuffer());
+    cache.set(path, buf);
+    return buf;
+  })();
+  inflight.set(path, p);
+  p.then(() => inflight.delete(path), () => inflight.delete(path));
+  return p;
+}
+
+/** Fire-and-forget warm-up of the cache. */
+export function prefetch(path: string) {
+  fetchBin(path).catch(() => {});
+}
+
+// ---------------------------------------------------------------- startup: meta + grid
+
+export let meta: Meta;
+export let grid: Grid;
+let yearsPresent = new Set<number>();
+
+export async function init(): Promise<void> {
+  const [m, g] = await Promise.all([
+    fetch(new URL('meta.json', baseUrl())).then((r) => {
+      if (!r.ok) throw new Error(`meta.json: HTTP ${r.status}`);
+      return r.json() as Promise<Meta>;
+    }),
+    fetchBin('grid.bin'),
+  ]);
+  meta = m;
+  grid = buildGrid(m.grid, new Int16Array(g));
+  yearsPresent = new Set(m.years_present);
+  await loadRegions();
+}
+
+export const hasYear = (y: number) => yearsPresent.has(y);
+export const latestYear = () => meta.years_present[meta.years_present.length - 1];
+/** Last day index with data (accounts for a partial final year). */
+export function lastDataDay(): number {
+  const y = latestYear();
+  const partial = meta.years_partial?.[String(y)];
+  const start = Date.UTC(y, 0, 1);
+  const days = partial ?? (Date.UTC(y + 1, 0, 1) - start) / 86_400_000;
+  return Math.round((start - Date.UTC(1901, 0, 1)) / 86_400_000) + days - 1;
+}
+
+export const locateCell = (lat: number, lon: number) => locate(grid, lat, lon);
+
+// ---------------------------------------------------------------- shard loaders
+
+export const cellPath = (id: number) => `cells/${cellKey(grid, id)}.bin`;
+export const loadCell = async (id: number): Promise<Series> => new Uint16Array(await fetchBin(cellPath(id)));
+export const prefetchCell = (id: number | null) => { if (id != null && grid) prefetch(cellPath(id)); };
+
+export const loadIndia = async (): Promise<Series> => new Uint16Array(await fetchBin('regions/india.bin'));
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** All cells for one day: Uint16 tenths of mm, length n_cells. */
+export async function loadDayMap(day: number): Promise<Uint16Array> {
+  const { y, m, d } = dateFromIndex(day);
+  const all = new Uint16Array(await fetchBin(`maps/daily/${y}-${pad2(m)}.bin`));
+  const n = meta.n_cells;
+  if (all.length < daysInMonth(y, m) * n) throw new Error('daily map: unexpected size');
+  return all.subarray((d - 1) * n, d * n);
+}
+/** All cells' total for one month: whole mm. */
+export async function loadMonthMap(y: number, m: number): Promise<Uint16Array> {
+  const all = new Uint16Array(await fetchBin(`maps/monthly/${y}.bin`));
+  const n = meta.n_cells;
+  return all.subarray((m - 1) * n, m * n);
+}
+/** All cells' annual total: whole mm. */
+export async function loadYearMap(y: number): Promise<Uint16Array> {
+  const all = new Uint16Array(await fetchBin('maps/annual.bin'));
+  const n = meta.n_cells, k = y - meta.first_year;
+  if ((k + 1) * n > all.length) throw new NotFoundError(`annual ${y}`);
+  return all.subarray(k * n, (k + 1) * n);
+}
+
+let normalsP: Promise<Float32Array | null> | null = null;
+/** maps/normals.bin, or null if not built (then the caller falls back to the series' own 1971–2020). */
+export function loadNormals(): Promise<Float32Array | null> {
+  normalsP ??= fetchBin('maps/normals.bin').then(
+    (b) => new Float32Array(b),
+    () => null,
+  );
+  return normalsP;
+}
+
+// ---------------------------------------------------------------- per-location stats
+
+/** Monthly normals (mm) for a cell: maps/normals.bin first, else the cell's own normal-period data. */
+export async function cellNormals(id: number, s: Series): Promise<(number | null)[]> {
+  const nb = await loadNormals();
+  if (nb && nb.length >= 12 * meta.n_cells) {
+    const out = Array.from({ length: 12 }, (_, m) => {
+      const v = nb[m * meta.n_cells + id];
+      return Number.isFinite(v) ? v : null;
+    });
+    if (out.some((v) => v != null)) return out;
+  }
+  return seriesNormals(s);
+}
+
+export const seriesNormals = (s: Series) => normalsFromSeries(s, meta.normal_period[0], meta.normal_period[1]);
+
+export interface DayView {
+  mm: number | null;
+  week: { day: number; mm: number | null }[];
+  month: {
+    total: number | null;
+    present: number;
+    rainyDays: number;
+    heavyDays: number;
+    maxMm: number | null;
+    maxDay: number | null;
+    normal: number | null;
+    pct: number | null;
+    category: Departure | null;
+  };
+  year: { total: number | null; rainyDays: number; heavyDays: number; maxMm: number | null; maxDay: number | null };
+}
+
+/** Everything the Overview needs about one day at one place, from its daily series. */
+export function dayView(s: Series, day: number, normals: (number | null)[]): DayView {
+  const { y, m } = dateFromIndex(day);
+  const ms = monthStats(s, y, m);
+  const ys = yearStats(s, y);
+  const normal = normals[m - 1] ?? null;
+  const pct = ms.total != null ? departurePct(ms.total, normal) : null;
+  return {
+    mm: valueAt(s, day),
+    week: Array.from({ length: 7 }, (_, k) => ({ day: day - 3 + k, mm: valueAt(s, day - 3 + k) })),
+    month: { ...ms, normal, pct, category: pct != null ? departureCategory(pct) : null },
+    year: ys,
+  };
+}
+
+/** Wettest day (index) of a year in a series, or null if no data. */
+export function wettestDay(s: Series, y: number): number | null {
+  return yearStats(s, y).maxDay;
+}
+
+export { annualTotals, monthlyTotals };
+
+// ---------------------------------------------------------------- phase 2: regions (meta.has_regions)
+
+export let regionIndex: RegionIndex | null = null;
+export let cellRegion: Int16Array | null = null;
+
+async function fetchJson<T>(path: string): Promise<T> {
+  return JSON.parse(new TextDecoder().decode(await fetchBin(path))) as T;
+}
+
+/** Loaded during init when has_regions: index.json (~20 KB gz) + cell_region.bin (~10 KB gz). */
+async function loadRegions(): Promise<void> {
+  if (!meta.has_regions) return;
+  try {
+    const [idx, cr] = await Promise.all([fetchJson<RegionIndex>('regions/index.json'), fetchBin('regions/cell_region.bin')]);
+    regionIndex = cleanIndex(idx);
+    cellRegion = new Int16Array(cr);
+  } catch (e) {
+    console.warn('regions unavailable', e);
+    regionIndex = null;
+    cellRegion = null;
+  }
+}
+
+export const resolveRegion = (key: RegionKey): RegionInfo | null => (regionIndex ? findRegion(regionIndex, key) : null);
+
+/** District code for a places-entry districtIdx (null if unknown or the placeholder district). */
+export function districtCodeAt(idx: number): string | null {
+  const d = idx >= 0 ? regionIndex?.districts[idx] : undefined;
+  return d && !isPlaceholder(d) ? d.code : null;
+}
+
+/** District and state containing a cell (largest area share); nulls when regions aren't built. */
+export function regionsForCell(id: number): { state: RegionInfo | null; district: RegionInfo | null } {
+  if (!regionIndex || !cellRegion) return { state: null, district: null };
+  const si = cellRegion[id * 2], di = cellRegion[id * 2 + 1];
+  const st = si >= 0 ? regionIndex.states[si] : undefined;
+  const d0 = di >= 0 ? regionIndex.districts[di] : undefined;
+  const dt = d0 && !isPlaceholder(d0) ? d0 : undefined; // placeholder district: show "—", keep the state
+  return {
+    state: st ? { kind: 'state', idx: si, ref: st, state: st } : null,
+    district: dt ? { kind: 'district', idx: di, ref: dt, state: regionIndex.states[dt.state] ?? null } : null,
+  };
+}
+
+export const regionPath = (r: RegionKey) => `regions/${r.kind}/${encodeURIComponent(r.code)}.bin`;
+export const loadRegion = async (r: RegionKey): Promise<Series> => new Uint16Array(await fetchBin(regionPath(r)));
+export const prefetchRegion = (r: RegionKey) => prefetch(regionPath(r));
+
+const cellsCache = new Map<string, number[]>();
+/** Cell ids of a region (from cell_region.bin), cached. */
+export function cellsOf(r: RegionInfo): number[] {
+  if (!cellRegion) return [];
+  const k = `${r.kind}:${r.idx}`;
+  let v = cellsCache.get(k);
+  if (!v) cellsCache.set(k, (v = regionCells(cellRegion, r.kind, r.idx)));
+  return v;
+}
+
+// ---------------------------------------------------------------- phase 2: places (meta.has_places)
+
+let topP: Promise<Indexed[]> | null = null;
+/** places/top.json: every town/city, population-sorted, pre-normalised for in-memory matching. */
+export function loadTopPlaces(): Promise<Indexed[]> {
+  topP ??= fetchJson<{ entries: PlaceEntry[] }>('places/top.json').then(
+    (j) => j.entries.map(indexEntry),
+    (e) => {
+      topP = null; // allow a retry later
+      throw e;
+    },
+  );
+  return topP;
+}
+
+let keysP: Promise<Set<string>> | null = null;
+export function loadPlaceKeys(): Promise<Set<string>> {
+  keysP ??= fetchJson<{ keys: string[] }>('places/keys.json').then(
+    (j) => new Set(j.keys),
+    (e) => {
+      keysP = null;
+      throw e;
+    },
+  );
+  return keysP;
+}
+
+const shardIdx = new Map<string, Indexed[]>();
+/** places/p/{key}.json, indexed once per key (the raw bytes are LRU-cached by fetchBin). */
+export async function loadPlaceShard(key: string): Promise<Indexed[]> {
+  const hit = shardIdx.get(key);
+  if (hit) return hit;
+  const j = await fetchJson<{ entries: PlaceEntry[] }>(`places/p/${encodeURIComponent(key)}.json`);
+  // a few shards hold ~12k entries: index them in slices, yielding so typing never stalls
+  const v: Indexed[] = [];
+  for (let i = 0; i < j.entries.length; i += 1500) {
+    for (const e of j.entries.slice(i, i + 1500)) v.push(indexEntry(e));
+    if (i + 1500 < j.entries.length) await new Promise((r) => setTimeout(r, 0));
+  }
+  if (shardIdx.size > 40) shardIdx.delete(shardIdx.keys().next().value!);
+  shardIdx.set(key, v);
+  return v;
+}
+
+/** "Village · Pune district, Maharashtra" */
+export function placeSubtitle(e: PlaceEntry): string {
+  const kind = e[7] === 0 && e[6] >= 100_000 ? 'City' : (KIND_LABEL[e[7]] ?? 'Place');
+  const st = regionIndex?.states[e[4]]?.name;
+  const dr = regionIndex?.districts[e[5]];
+  const di = dr && !isPlaceholder(dr) ? dr.name : undefined;
+  const where = [di ? `${di} district` : '', st ?? ''].filter(Boolean).join(', ');
+  return where ? `${kind} · ${where}` : kind;
+}

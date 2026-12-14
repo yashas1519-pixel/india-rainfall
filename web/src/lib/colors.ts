@@ -1,0 +1,64 @@
+// Shared colour ramps for maps, heat-maps and the date picker.
+// Sequential: one hue (blue), light -> dark. Zero rain is a faint neutral so "dry" differs from "no cell".
+
+import { INTENSITIES, INTENSITY_LABEL, type Intensity } from './domain';
+
+export const DRY = 'rgba(255, 255, 255, 0.14)';
+export const MISSING_FILL = 'rgba(255, 255, 255, 0.05)';
+
+/** 7-step blue ramp (light -> dark). */
+export const RAMP = ['#e3effd', '#cce3fd', '#84b9f3', '#519ced', '#2370cd', '#1757ac', '#0e3d7e'];
+
+/** One colour per IMD intensity category: none, very light ... extreme. */
+export const INTENSITY_COLORS: Record<Intensity, string> = {
+  none: DRY,
+  very_light: '#cce3fd',
+  light: '#84b9f3',
+  moderate: '#519ced',
+  heavy: '#2370cd',
+  very_heavy: '#1757ac',
+  extreme: '#0e3d7e',
+};
+
+/** Upper bounds (tenths of mm, inclusive) matching domain.intensityOf. */
+const BOUNDS = [0, 24, 155, 644, 1155, 2044];
+
+export function intensityIndex(tenths: number): number {
+  for (let k = 0; k < BOUNDS.length; k++) if (tenths <= BOUNDS[k]) return k;
+  return 6;
+}
+
+/** Colour for a daily value in tenths of mm; 65535 (missing) -> null. */
+export function intensityColor(tenths: number): string | null {
+  if (tenths === 65535) return null;
+  return INTENSITY_COLORS[INTENSITIES[intensityIndex(tenths)]];
+}
+
+export const INTENSITY_LEGEND = INTENSITIES.map((k) => ({ key: k, label: INTENSITY_LABEL[k], color: INTENSITY_COLORS[k] }));
+
+/** mm thresholds for monthly and annual totals (lower bounds of steps 1..n). */
+export const MONTH_STEPS = [1, 50, 100, 200, 400, 800];
+export const YEAR_STEPS = [1, 500, 1000, 1500, 2500, 4000];
+
+/**
+ * Colour for a total in mm against ascending thresholds (lower bounds):
+ * below thresholds[0] -> DRY, then ramp steps.
+ */
+export function mmStepColor(mm: number, thresholds: number[]): string {
+  if (mm < thresholds[0]) return DRY;
+  let k = 0;
+  while (k + 1 < thresholds.length && mm >= thresholds[k + 1]) k++;
+  return RAMP[Math.min(RAMP.length - 1, 1 + k)]; // up to 6 thresholds -> ramp steps 1..6
+}
+
+export function stepLegend(thresholds: number[]): { label: string; color: string }[] {
+  const out = [{ label: `< ${thresholds[0]}`, color: DRY }];
+  thresholds.forEach((t, k) => {
+    const next = thresholds[k + 1];
+    out.push({ label: next ? `${t.toLocaleString('en-IN')}–${(next - 1).toLocaleString('en-IN')}` : `≥ ${t.toLocaleString('en-IN')}`, color: mmStepColor(t, thresholds) });
+  });
+  return out;
+}
+
+/** Readable ink on top of a ramp colour (for labels drawn on cells). */
+export const inkOn = (color: string) => (['#e3effd', '#cce3fd', '#84b9f3'].includes(color) ? '#0e2a40' : '#fff');

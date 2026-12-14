@@ -1,0 +1,1 @@
+Think the main session as orcherstrater and it can use subagets to the work where that should according to the tasks need the model and the effort and you can lauch as many as you want an make sure you think in all possible way the solution should be simple yet where effective 

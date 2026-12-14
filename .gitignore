@@ -1,0 +1,26 @@
+# Large or generated data: rebuild with the pipeline (see README) or download the release zip
+/raw/
+/data/
+/site/
+/external/
+/pipeline/out/
+*.part
+download.log
+
+# Node / build output
+node_modules/
+web/dist/
+web/.wrangler/
+.wrangler/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS / editor / local secrets
+.DS_Store
+.env
+.env.*
+*.local
+.claude/settings.local.json
