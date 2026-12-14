@@ -43,7 +43,8 @@ It's a free static website with no server and no login.
 - **Views:**
   - **Overview:** the day, a 7-day strip, the month's numbers, and district/state/India cards.
   - **Trends:** monthly bars against normal, 125 years of annual totals, and a calendar heat-map of every day.
-  - **Map:** rain across India for a day, month or year.
+  - **Map:** rain across India for a day, month or year. In Year mode, **vs 100-yr mean** colours each cell by how far its
+    annual total was from its average over the 100 years before that year (from 2001, when 100 earlier years exist).
   - **Calendar:** date picker and quick jumps.
   - **About:** sources, caveats and licences.
 - **Guided tour** for first-time visitors. Replay it with the **?** button.

@@ -62,10 +62,17 @@ export const regionPlace = (r: RegionInfo): Place => ({
   region: { kind: r.kind, code: r.ref.code },
 });
 
+export type MapMode = 'day' | 'month' | 'year';
+/** `?map=` values: the Map view's period, plus Year compared with the 100 years before it. */
+const MAP_PARAMS = ['month', 'year', 'year-vs-mean'] as const;
+
 class AppState {
   place = $state<Place>(DEFAULT_PLACE);
   day = $state(0);
   view = $state<View>('overview');
+  /** Map view: period, and in Year mode totals or the departure from the 100 years before (kept in the URL). */
+  mapMode = $state<MapMode>('day');
+  mapShow = $state<'total' | 'mean'>('total');
   saved = $state<Place[]>(readLS<Place[]>(LS_SAVED) ?? []);
   /** UI overlays */
   searchOpen = $state(false);
@@ -134,6 +141,7 @@ class AppState {
     }
     q.set('date', toISODate(this.day));
     if (this.view !== 'overview') q.set('view', this.view);
+    if (this.view === 'map' && this.mapMode !== 'day') q.set('map', this.mapMode === 'year' && this.mapShow === 'mean' ? 'year-vs-mean' : this.mapMode);
     return '?' + q.toString().replace(/%3A/g, ':');
   }
 
@@ -162,6 +170,10 @@ class AppState {
     if (d != null) this.setDay(d);
     const v = q.get('view') as View | null;
     this.view = v && VIEWS.includes(v) ? v : 'overview';
+    const mp = q.get('map') as (typeof MAP_PARAMS)[number] | null;
+    const known = mp && MAP_PARAMS.includes(mp) ? mp : null;
+    this.mapMode = known === 'month' ? 'month' : known ? 'year' : 'day';
+    this.mapShow = known === 'year-vs-mean' ? 'mean' : 'total';
     return { place: hasPlace, date: d != null };
   }
 

@@ -132,6 +132,44 @@ export function departureCategory(pct: number): Departure {
   return 'large_excess';
 }
 
+/** Cells whose long-term mean annual total is below this (mm) are IMD border cells with near-empty data, not real
+ *  deserts (the driest real cells, in Ladakh and west Rajasthan, average well over 100 mm). No departure is shown for them. */
+export const MIN_ANNUAL_MEAN = 100;
+
+/**
+ * Per-cell mean of annual totals (whole mm) over rows k0..k1 of a [years × n] array.
+ * Missing years are skipped; a cell with fewer than `minPresent` of the years (default 95%) gets NaN.
+ * (e.g. 1925–2024: every cell has all 100 years except 79 Saurashtra-coast cells, which lack one.)
+ */
+export function cellMeans(annual: Uint16Array, n: number, k0: number, k1: number, minPresent = Math.ceil((k1 - k0 + 1) * 0.95)): Float32Array {
+  const sum = new Float64Array(n), cnt = new Uint16Array(n);
+  for (let k = Math.max(0, k0); k <= k1 && (k + 1) * n <= annual.length; k++) {
+    const row = k * n;
+    for (let i = 0; i < n; i++) {
+      const v = annual[row + i];
+      if (v !== MISSING) { sum[i] += v; cnt[i]++; }
+    }
+  }
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = cnt[i] >= minPresent && cnt[i] > 0 ? sum[i] / cnt[i] : NaN;
+  return out;
+}
+
+/** Years in the comparison window: a year is compared with the 100 years just before it. */
+export const MEAN_YEARS = 100;
+
+/** The MEAN_YEARS years before `y`, or null when the record doesn't reach back that far. */
+export function meanWindow(y: number, firstYear: number): [number, number] | null {
+  const y0 = y - MEAN_YEARS;
+  return y0 >= firstYear ? [y0, y - 1] : null;
+}
+
+/** % departure of an annual total from a cell's long-term mean; null when either is missing or the mean is unreliable. */
+export function annualDeparture(total: number, mean: number): number | null {
+  if (total === MISSING || !(mean >= MIN_ANNUAL_MEAN)) return null;
+  return departurePct(total, mean);
+}
+
 // ---------------------------------------------------------------- series stats
 
 export type Series = Uint16Array;

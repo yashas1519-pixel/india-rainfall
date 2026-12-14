@@ -24,3 +24,6 @@ __pycache__/
 .env.*
 *.local
 .claude/settings.local.json
+
+# Generated analysis output (rebuild with analysis/deficit_map.py)
+analysis/deficit_map_[0-9]*.html

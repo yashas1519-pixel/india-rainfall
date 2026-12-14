@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  annualTotals, dateFromIndex, dayIndex, departureCategory, departurePct, fmtPct, intensityOf, isLeap,
+  annualDeparture, annualTotals, cellMeans, dateFromIndex, meanWindow, dayIndex, departureCategory, departurePct, fmtPct, intensityOf, isLeap,
   monthStats, movingAverage, normalsFromSeries, parseISODate, periodStats, sceneOf, toISODate, valueAt,
   weekday, MISSING,
 } from './domain';
@@ -143,5 +143,36 @@ describe('series stats', () => {
     const ma = movingAverage(v, 10, 5);
     expect(ma.slice(0, 5)).toEqual([null, null, null, null, null]);
     expect(ma[5]).toBeCloseTo((1 + 2 + 4 + 5 + 6) / 5);
+  });
+});
+
+describe('long-term mean map', () => {
+  // 3 years x 3 cells, row-major [year][cell]
+  const annual = new Uint16Array([
+    1000, 200, 50,
+    1200, MISSING, 70,
+    800, 400, 60,
+  ]);
+  it('averages each cell over the chosen years, skipping missing ones', () => {
+    const m = cellMeans(annual, 3, 0, 2, 2);
+    expect(Array.from(m)).toEqual([1000, 300, 60]);
+  });
+  it('gives NaN when too few years are present', () => {
+    expect(Number.isNaN(cellMeans(annual, 3, 0, 2, 3)[1])).toBe(true);
+  });
+  it('uses only the requested years and ignores rows past the end', () => {
+    expect(Array.from(cellMeans(annual, 3, 1, 5, 1))).toEqual([1000, 400, 65]);
+  });
+  it('compares a year with the 100 years just before it', () => {
+    expect(meanWindow(2025, 1901)).toEqual([1925, 2024]);
+    expect(meanWindow(2001, 1901)).toEqual([1901, 2000]);
+    expect(meanWindow(2000, 1901)).toBeNull(); // only 99 earlier years exist
+  });
+  it('computes the departure and drops unreliable cells', () => {
+    expect(annualDeparture(750, 1000)).toBe(-25);
+    expect(annualDeparture(1300, 1000)).toBe(30);
+    expect(annualDeparture(0, 60)).toBeNull(); // border cell with a near-empty mean
+    expect(annualDeparture(MISSING, 1000)).toBeNull();
+    expect(annualDeparture(500, NaN)).toBeNull();
   });
 });
