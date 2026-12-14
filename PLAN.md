@@ -277,6 +277,9 @@ outer border. So:
   - 10 steps covering welcome, search, date, the day at a glance, week strip, place card, zoom-out cards, save, more views, and good to know.
   - Auto-starts on a first visit without URL params. A shared link shows a "New here?" prompt instead. Replay with the "?" button or from About.
   - Lazy-loaded (3.3 KB). Files: `web/src/components/Tour.svelte`, `web/src/lib/tour.ts`, `web/src/lib/tour-start.ts`.
+- **GitHub (14 Dec 2026):** https://github.com/yashas1519-pixel/india-rainfall (public, MIT for code).
+  The built data is the `data-v2025` release asset (`data-v2025.zip`, 250 MB, SHA-256 `c332b2f2…b750e`).
+  `raw/`, `external/`, `data/`, `site/` and `pipeline/out/` are git-ignored. `pipeline/download_external.py` re-fetches the boundaries and GeoNames.
 - **Deployable folder:** `site/` (rebuild with `npm --prefix web run site`).
 - **Live, 12 Dec 2026:** https://india-rainfall.india-rainfall-web.workers.dev (Cloudflare Workers Static Assets, free plan).
   - **Redeploy:** `npm --prefix web run deploy` builds the app, assembles `site/` and uploads only the changed files (a code-only change takes ~2 s).
