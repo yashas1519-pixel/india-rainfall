@@ -1,7 +1,7 @@
 <script lang="ts">
   import * as data from '../lib/data';
   import { cellLat, cellLon } from '../lib/grid';
-  import { app, placeData } from '../lib/state.svelte';
+  import { app, placeData, type MapMode } from '../lib/state.svelte';
   import { regionTitle, type RegionInfo } from '../lib/regions';
   import {
     DEPARTURE_COLORS, DEPARTURE_LEGEND, INTENSITY_LEGEND, intensityColor, MISSING_FILL, mmStepColor, MONTH_STEPS, stepLegend, YEAR_STEPS,
@@ -11,10 +11,10 @@
     intensityOf, MISSING, MONTHS,
   } from '../lib/domain';
 
-  type Mode = 'day' | 'month' | 'year';
-  let mode = $state<Mode>('day');
+  type Mode = MapMode;
+  const mode = $derived(app.mapMode); // in app state so links can open a given map (?map=year-vs-mean)
   /** Year mode only: plain totals, or each cell's departure from its 100-year mean. */
-  let show = $state<'total' | 'mean'>('total');
+  const show = $derived(app.mapShow);
   const dep = $derived(mode === 'year' && show === 'mean');
   const period = $derived(data.meanPeriod(dateFromIndex(app.day).y)); // the 100 years before the selected year
   const firstComparable = data.meta.first_year + MEAN_YEARS;
@@ -329,17 +329,23 @@
     <div>
       <h1 id="map-title">Map</h1>
       <p class="sub">{title}{#if focusNote}<span class="focus"> · {focusNote}</span>{/if}</p>
+      {#if deficit}
+        <p class="headline">
+          <strong class="tabular">{deficit.low.toLocaleString('en-IN')}</strong> of {deficit.n.toLocaleString('en-IN')} grid cells
+          ({deficit.pct}%) got at least 20% less rain than their 100-year average
+        </p>
+      {/if}
     </div>
     <div class="controls">
       <div class="seg glass" role="group" aria-label="Period">
         {#each [['day', 'Day'], ['month', 'Month'], ['year', 'Year']] as [k, label]}
-          <button type="button" aria-pressed={mode === k} onclick={() => (mode = k as Mode)}>{label}</button>
+          <button type="button" aria-pressed={mode === k} onclick={() => (app.mapMode = k as Mode)}>{label}</button>
         {/each}
       </div>
       {#if mode === 'year'}
         <div class="seg glass" role="group" aria-label="Show">
           {#each [['total', 'Total'], ['mean', 'vs 100-yr mean']] as [k, label]}
-            <button type="button" aria-pressed={show === k} onclick={() => (show = k as 'total' | 'mean')}>{label}</button>
+            <button type="button" aria-pressed={show === k} onclick={() => (app.mapShow = k as 'total' | 'mean')}>{label}</button>
           {/each}
         </div>
       {/if}
@@ -399,12 +405,7 @@
           <li><i style:background={l.color}></i><span class="tabular">{l.label}</span></li>
         {/each}
       </ul>
-      {#if deficit}
-        <p class="summary">
-          <strong class="tabular">{deficit.low.toLocaleString('en-IN')}</strong> of {deficit.n.toLocaleString('en-IN')} cells
-          ({deficit.pct}%) got at least 20% less rain in {sel.y} than their average over the 100 years before it.
-        </p>
-      {:else if dep && !period}
+      {#if dep && !period}
         <p class="summary">
           A year is compared with the 100 years just before it, and the record begins in {data.meta.first_year}, so this view
           starts in {firstComparable}.
@@ -545,8 +546,12 @@
     font-size: 13px;
     line-height: 1.4;
   }
-  .summary strong {
-    font-size: 18px;
+  .headline {
+    margin-top: 6px;
+    font-size: 15px;
+  }
+  .headline strong {
+    font-size: 22px;
     color: #f8a868;
   }
   .hint {
