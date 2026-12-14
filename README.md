@@ -43,8 +43,10 @@ It's a free static website with no server and no login.
 - **Views:**
   - **Overview:** the day, a 7-day strip, the month's numbers, and district/state/India cards.
   - **Trends:** monthly bars against normal, 125 years of annual totals, and a calendar heat-map of every day.
-  - **Map:** rain across India for a day, month or year. In Year mode, **vs 100-yr mean** colours each cell by how far its
-    annual total was from its average over the 100 years before that year (from 2001, when 100 earlier years exist).
+  - **Map:** rain across India for a day, month or year; pick any year from the dropdown between the ‹ › arrows.
+    In Year mode, **vs 100-yr mean** colours each cell by how far its annual total was from its average over the 100 years
+    before that year (from 2001, when 100 earlier years exist). Link straight to it with
+    `?view=map&map=year-vs-mean&date=2025-12-31`.
   - **Calendar:** date picker and quick jumps.
   - **About:** sources, caveats and licences.
 - **Guided tour** for first-time visitors. Replay it with the **?** button.
@@ -171,8 +173,9 @@ npm --prefix web run site      # build + assemble ../site = web/dist + ../data
 
 ### Deploy to Cloudflare (free)
 
-The site is deployed with **Cloudflare Workers Static Assets**. There's no server code, static requests are free and unlimited, and the free plan allows
-20,000 files of up to 25 MiB each.
+The site is deployed with **Cloudflare Workers Static Assets**. Static requests are free and unlimited, and the free plan allows
+20,000 files of up to 25 MiB each. The only code is a 10-line Worker ([web/worker/assets.js](web/worker/assets.js)) that runs for `/assets/*`
+(and for requests that match no file) so that a 404 is never cached; see *Propagation* below.
 
 ```bash
 npx --prefix web wrangler login    # once: sign in to your Cloudflare account in the browser
@@ -182,7 +185,10 @@ npm --prefix web run deploy        # builds, assembles site/, uploads only chang
 - **Configuration:** [web/wrangler.jsonc](web/wrangler.jsonc) sets the project name, which becomes `<name>.<your-subdomain>.workers.dev`.
   [web/public/_headers](web/public/_headers) sets the cache rules: app files for a year (their names change every build), data for 7 days, `index.html` never.
 - **First deploy:** the upload of ~11,800 files takes a couple of minutes. Later deploys upload only what changed, so a code-only change takes ~2 s.
-- **Propagation:** right after a large upload, a few files can return 404 for a minute or two while Cloudflare distributes them.
+- **Propagation:** right after an upload, new files can return 404 for a minute or two while Cloudflare distributes them. The Worker
+  sends those 404s with `Cache-Control: no-store` (found app files keep the year-long cache), so a visitor who hits one recovers on a
+  plain reload. Requests that reach the Worker count towards the Workers free plan's daily request limit; browsers cache app files for a
+  year, so that is roughly 10 requests per new visitor.
 - **Other free hosts:** GitHub Pages (≤ 1 GB site, via an Actions artifact) also fits. Use any host that serves static files with
   correct `Content-Length`. The app gunzips the `.bin` files itself, so host-side compression is optional.
 
