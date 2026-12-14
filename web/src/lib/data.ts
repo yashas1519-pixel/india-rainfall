@@ -190,13 +190,14 @@ export interface Boundaries {
 let boundariesP: Promise<Boundaries | null> | null = null;
 /** Boundary lines ship with the app (web/public/geo); null if they can't be loaded (the map then draws without them). */
 export function loadBoundaries(): Promise<Boundaries | null> {
-  boundariesP ??= fetch(import.meta.env.BASE_URL + 'geo/india-boundaries.json').then(
-    (r) => (r.ok ? (r.json() as Promise<Boundaries>) : null),
-    () => null,
-  ).then((b) => {
-    if (!b) boundariesP = null; // retry on a later visit
-    return b;
-  });
+  boundariesP ??= fetch(import.meta.env.BASE_URL + 'geo/india-boundaries.json')
+    .then((r) => (r.ok ? (r.json() as Promise<Boundaries>) : null))
+    .then((b) => (b && Array.isArray(b.outline) && Array.isArray(b.states) ? b : null))
+    .catch(() => null) // network error, or not JSON (e.g. an HTML error page)
+    .then((b) => {
+      if (!b) boundariesP = null; // retry on a later visit
+      return b;
+    });
   return boundariesP;
 }
 

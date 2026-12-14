@@ -35,6 +35,23 @@ describe('smooth map', () => {
     expect(two[5]).toBe(6);
   });
 
+  it('never fills a land cell that has no data, only cells outside the grid', () => {
+    const g = new Float32Array([4, NaN, NaN, 8, NaN, NaN]); // 2 rows x 3 cols
+    const fillable = new Uint8Array([0, 0, 1, 0, 1, 1]); // cell 1 is land without data
+    const d = dilate(g, 2, 3, 2, fillable);
+    expect(Number.isNaN(d[1])).toBe(true);
+    expect(d[4]).toBe(6);
+    expect(d[2]).toBe(6); // reached on the second pass via cell 4 (cell 5 too)
+  });
+
+  it('leaves pixels of blank cells transparent', () => {
+    const g = new Float32Array([0, 0, 0, 0]);
+    const blank = new Uint8Array([0, 1, 0, 0]);
+    // 2 x 1 raster over row 0: pixel 0 -> col 0, pixel 1 -> col 1 (blank)
+    const px = rasterize(g, 2, 2, 2, 1, { col0: -0.5, dcol: 1, row0: -0.5, drow: 1 }, () => [9, 9, 9, 255], blank);
+    expect(Array.from(px)).toEqual([9, 9, 9, 255, 0, 0, 0, 0]);
+  });
+
   it('paints pixels by interpolated value and leaves no-data transparent', () => {
     const g = new Float32Array([0, 100, NaN, NaN]);
     // 4 x 1 raster across the first row: x pixel centre -> col in [0, 1]

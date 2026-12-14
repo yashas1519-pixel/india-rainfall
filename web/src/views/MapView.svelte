@@ -146,23 +146,31 @@
   let geo = $state.raw<data.Boundaries | null>(null);
   data.loadBoundaries().then((b) => (geo = b));
 
-  /** The period's values on the full lat x lon grid (NaN = no data), grown 2 cells so shading reaches the coast. */
+  // Cells outside IMD's land grid may be filled from neighbours (so shading reaches the coast); land cells without
+  // data for the period never are, and their pixels stay unshaded.
+  const outsideGrid = (() => {
+    const m = new Uint8Array(g.spec.nlat * g.spec.nlon);
+    for (let k = 0; k < m.length; k++) m[k] = g.index[k] < 0 ? 1 : 0;
+    return m;
+  })();
+
+  /** The period's values on the full lat x lon grid (NaN = no data), grown 2 cells past the coast. */
   const field = $derived.by(() => {
     if (!smooth || !values) return null;
     const { nlat, nlon } = g.spec;
     const f = new Float32Array(nlat * nlon).fill(NaN);
+    const blank = new Uint8Array(nlat * nlon);
     for (let i = 0; i < g.nCells; i++) {
-      const x = values[i];
-      if (x === MISSING) continue;
-      let val = x;
-      if (dep) {
-        const mn = means?.[i] ?? NaN;
-        if (!(mn >= MIN_ANNUAL_MEAN)) continue;
-        val = ((x - mn) / mn) * 100; // unrounded % departure, so class edges fall in the right place between cells
+      const x = values[i], k = g.rowOf[i] * nlon + g.colOf[i];
+      const mn = dep ? (means?.[i] ?? NaN) : NaN;
+      if (x === MISSING || (dep && !(mn >= MIN_ANNUAL_MEAN))) {
+        blank[k] = 1;
+        continue;
       }
-      f[g.rowOf[i] * nlon + g.colOf[i]] = val;
+      // unrounded % departure, so class edges fall in the right place between cells
+      f[k] = dep ? ((x - mn) / mn) * 100 : x;
     }
-    return dilate(f, nlat, nlon, 2);
+    return { values: dilate(f, nlat, nlon, 2, outsideGrid), blank };
   });
 
   const palette = new Map<string, RGBA>();
@@ -186,10 +194,10 @@
     const cw = Math.ceil(ox + (c1 - c0 + 1) * sx) - x0, ch = Math.ceil(oy + (r1 - r0 + 1) * sy) - y0;
     const k = Math.min(window.devicePixelRatio || 1, 1.5); // raster pixels per CSS pixel
     const w = Math.max(1, Math.round(cw * k)), h = Math.max(1, Math.round(ch * k));
-    const px = rasterize(f, g.spec.nlat, g.spec.nlon, w, h, {
+    const px = rasterize(f.values, g.spec.nlat, g.spec.nlon, w, h, {
       col0: c0 - 0.5 + (x0 - ox) / sx, dcol: cw / w / sx,
       row0: r1 + 0.5 - (y0 - oy) / sy, drow: -(ch / h) / sy,
-    }, smoothColor);
+    }, smoothColor, f.blank);
     const img = document.createElement('canvas');
     img.width = w;
     img.height = h;
