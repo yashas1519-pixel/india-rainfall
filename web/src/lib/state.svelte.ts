@@ -73,6 +73,8 @@ class AppState {
   /** Map view: period, and in Year mode totals or the departure from the 100 years before (kept in the URL). */
   mapMode = $state<MapMode>('day');
   mapShow = $state<'total' | 'mean'>('total');
+  /** Smooth shading between grid points (default) or the raw 27 km grid squares (?style=grid). */
+  mapStyle = $state<'smooth' | 'grid'>('smooth');
   saved = $state<Place[]>(readLS<Place[]>(LS_SAVED) ?? []);
   /** UI overlays */
   searchOpen = $state(false);
@@ -142,6 +144,7 @@ class AppState {
     q.set('date', toISODate(this.day));
     if (this.view !== 'overview') q.set('view', this.view);
     if (this.view === 'map' && this.mapMode !== 'day') q.set('map', this.mapMode === 'year' && this.mapShow === 'mean' ? 'year-vs-mean' : this.mapMode);
+    if (this.view === 'map' && this.mapStyle === 'grid') q.set('style', 'grid');
     return '?' + q.toString().replace(/%3A/g, ':');
   }
 
@@ -174,6 +177,7 @@ class AppState {
     const known = mp && MAP_PARAMS.includes(mp) ? mp : null;
     this.mapMode = known === 'month' ? 'month' : known ? 'year' : 'day';
     this.mapShow = known === 'year-vs-mean' ? 'mean' : 'total';
+    this.mapStyle = q.get('style') === 'grid' ? 'grid' : 'smooth';
     return { place: hasPlace, date: d != null };
   }
 

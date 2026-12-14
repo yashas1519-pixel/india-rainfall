@@ -65,7 +65,7 @@ export const DEPARTURE_COLORS: Record<Departure, string> = {
   no_rain: '#b3261e', // same as large deficient: a whole dry year is only possible on cells already excluded
   large_deficient: '#b3261e',
   deficient: '#f08a3c',
-  normal: 'rgba(255, 255, 255, 0.22)',
+  normal: '#c6cbc3', // solid, so "normal" looks the same everywhere on the map whatever the background scene
   excess: '#84b9f3',
   large_excess: '#1757ac',
 };
