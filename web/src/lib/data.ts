@@ -201,6 +201,35 @@ export function loadBoundaries(): Promise<Boundaries | null> {
   return boundariesP;
 }
 
+/** One state's Survey of India outline and its district lines (web/public/geo/states/{code}.json). */
+export interface StateGeo {
+  code: string;
+  name: string;
+  bbox: [number, number, number, number];
+  outline: number[][];
+  districts: number[][];
+}
+const stateGeoP = new Map<string, Promise<StateGeo | null>>();
+export function loadStateGeo(code: string): Promise<StateGeo | null> {
+  let p = stateGeoP.get(code);
+  if (!p) {
+    p = fetch(`${import.meta.env.BASE_URL}geo/states/${encodeURIComponent(code)}.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<StateGeo>) : null))
+      .then((g) => (g && Array.isArray(g.outline) ? g : null))
+      .catch(() => null)
+      .then((g) => {
+        if (!g) stateGeoP.delete(code); // retry later
+        return g;
+      });
+    stateGeoP.set(code, p);
+  }
+  return p;
+}
+
+/** States the Map can zoom to: those with IMD grid cells, by name. */
+export const mapStates = () =>
+  (regionIndex?.states ?? []).filter((s) => s.cells > 0).slice().sort((a, b) => a.name.localeCompare(b.name));
+
 let normalsP: Promise<Float32Array | null> | null = null;
 /** maps/normals.bin, or null if not built (then the caller falls back to the series' own 1971–2020). */
 export function loadNormals(): Promise<Float32Array | null> {

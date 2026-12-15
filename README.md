@@ -45,6 +45,9 @@ It's a free static website with no server and no login.
   - **Trends:** monthly bars against normal, 125 years of annual totals, and a calendar heat-map of every day.
   - **Map:** rain across India for a day, month or year, smoothly shaded and drawn with Survey of India's national and
     state boundaries (switch to **Grid** for the raw 27 km cells); pick any year from the dropdown between the ‹ › arrows.
+    The **region menu** zooms to one state, with its district lines and a count of that state's cells only (`&area=KA`).
+    Below the map, **State averages** (or a zoomed state's **District averages**) lists every state's or district's
+    rainfall for the chosen day, month or year against its normal or 100-year mean, sortable, with a CSV download.
     In Year mode, **vs 100-yr mean** colours each cell by how far its annual total was from its average over the 100 years
     before that year (from 2001, when 100 earlier years exist). Link straight to it with
     `?view=map&map=year-vs-mean&date=2025-12-31`.

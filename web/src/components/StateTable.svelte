@@ -1,25 +1,55 @@
 <script lang="ts">
-  // State averages for the Map's period (day, month or year): one row per state, all-India first. Sortable; CSV download.
-  import { onMount } from 'svelte';
+  // Averages for the Map's period (day, month or year): one row per state with All India first, or, when the Map is
+  // zoomed to a state, one row per district with the state first. Sortable; CSV download. Series load only once the
+  // table is near the screen.
   import * as data from '../lib/data';
+  import { isPlaceholder } from '../lib/regions';
   import { DEPARTURE_COLORS, INTENSITY_COLORS } from '../lib/colors';
   import { dateFromIndex, DEPARTURE_LABEL, departureCategory, formatDate, INTENSITY_LABEL, intensityOf, MONTHS, toISODate, type Series } from '../lib/domain';
   import { periodValue, toCsv, type TablePeriod } from '../lib/stateTable';
 
-  let { mode, day }: { mode: 'day' | 'month' | 'year'; day: number } = $props();
+  let { mode, day, area = null }: { mode: 'day' | 'month' | 'year'; day: number; area?: string | null } = $props();
 
-  type Source = { code: string; name: string; s: Series; india?: boolean };
+  type Source = { code: string; name: string; s: Series; top?: boolean };
   let sources = $state.raw<Source[] | null>(null);
   let failed = $state(false);
 
-  onMount(() => {
-    const states = (data.regionIndex?.states ?? []).filter((st) => st.cells > 0); // A&N and Lakshadweep: outside IMD's grid
-    Promise.all([
-      data.loadIndia().then((s): Source => ({ code: 'IN', name: 'All India', s, india: true })),
-      ...states.map((st) => data.loadRegion({ kind: 'state', code: st.code }).then((s): Source => ({ code: st.code, name: st.name, s }))),
-    ]).then(
-      (r) => (sources = r),
-      () => (failed = true),
+  let section: HTMLElement;
+  let near = $state(false);
+  $effect(() => {
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) near = true; }, { rootMargin: '400px' });
+    io.observe(section);
+    return () => io.disconnect();
+  });
+
+  const idx = data.regionIndex;
+  const areaIdx = $derived(area && idx ? idx.states.findIndex((st) => st.code === area) : -1);
+  const areaName = $derived(areaIdx >= 0 ? idx!.states[areaIdx].name : '');
+
+  let token = 0;
+  $effect(() => {
+    if (!near) return;
+    const t = ++token, a = areaIdx;
+    sources = null;
+    failed = false;
+    const rows: Promise<Source>[] = [];
+    if (a >= 0) {
+      const st = idx!.states[a];
+      rows.push(data.loadRegion({ kind: 'state', code: st.code }).then((s) => ({ code: st.code, name: st.name, s, top: true })));
+      for (const d of idx!.districts) {
+        if (d.state !== a || !(d.cells > 0) || isPlaceholder(d)) continue;
+        rows.push(data.loadRegion({ kind: 'district', code: d.code }).then((s) => ({ code: d.code, name: d.name, s })));
+      }
+    } else {
+      rows.push(data.loadIndia().then((s) => ({ code: 'IN', name: 'All India', s, top: true })));
+      for (const st of idx?.states ?? []) {
+        if (!(st.cells > 0)) continue; // Andaman & Nicobar and Lakshadweep: outside IMD's grid
+        rows.push(data.loadRegion({ kind: 'state', code: st.code }).then((s) => ({ code: st.code, name: st.name, s })));
+      }
+    }
+    Promise.all(rows).then(
+      (r) => { if (t === token) sources = r; },
+      () => { if (t === token) failed = true; },
     );
   });
 
@@ -43,7 +73,7 @@
     else { sortKey = k; asc = k === 'name'; }
   }
   const sorted = $derived.by(() => {
-    const body = rows.filter((r) => !r.india);
+    const body = rows.filter((r) => !r.top);
     const dir = asc ? 1 : -1;
     body.sort((a, b) => {
       if (sortKey === 'name') return dir * a.name.localeCompare(b.name);
@@ -51,7 +81,7 @@
       if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1; // blanks last
       return dir * (x - y) || a.name.localeCompare(b.name);
     });
-    return [...rows.filter((r) => r.india), ...body];
+    return [...rows.filter((r) => r.top), ...body];
   });
   const arrow = (k: Key) => (sortKey === k ? (asc ? ' ↑' : ' ↓') : '');
 
@@ -60,9 +90,10 @@
   const darkInk = new Set(['large_deficient', 'large_excess', 'no_rain']);
 
   function download() {
+    const who = areaName ? 'District' : 'State';
     const head = mode === 'day'
-      ? ['State', `Rainfall ${toISODate(day)} (mm)`, 'IMD category']
-      : ['State', `Total ${label} (mm)`, `${refLabel} (mm)`, 'Departure (%)', 'Category'];
+      ? [who, `Rainfall ${toISODate(day)} (mm)`, 'IMD category']
+      : [who, `Total ${label} (mm)`, `${refLabel} (mm)`, 'Departure (%)', 'Category'];
     const body = sorted.map((r) =>
       mode === 'day'
         ? [r.name, r.value == null ? null : +r.value.toFixed(1), r.value == null ? null : INTENSITY_LABEL[intensityOf(r.value)]]
@@ -71,19 +102,19 @@
     const stamp = mode === 'day' ? toISODate(day) : mode === 'month' ? toISODate(day).slice(0, 7) : String(sel.y);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([toCsv(head, body)], { type: 'text/csv;charset=utf-8' }));
-    a.download = `state-rainfall-${stamp}.csv`;
+    a.download = area ? `district-rainfall-${area}-${stamp}.csv` : `state-rainfall-${stamp}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 </script>
 
-<section id="state-averages" class="panel glass states" aria-labelledby="states-title">
+<section id="state-averages" class="panel glass states" aria-labelledby="states-title" bind:this={section}>
   <header>
     <div>
-      <h2 id="states-title">State averages · {label}</h2>
+      <h2 id="states-title">{areaName ? `District averages · ${areaName}` : 'State averages'} · {label}</h2>
       <p class="sub">
-        Area-weighted average of the IMD grid cells in each state, in mm.
-        {#if mode === 'month'}Compared with the state's {np[0]}–{np[1]} normal for {MONTHS[sel.m - 1]}.{:else if mode === 'year'}Compared with the state's average over the 100 years before {sel.y}.{:else}A day is the 24 hours ending 08:30 IST.{/if}
+        Area-weighted average of the IMD grid cells in each {areaName ? 'district' : 'state'}, in mm.
+        {#if mode === 'month'}Compared with each one's {np[0]}–{np[1]} normal for {MONTHS[sel.m - 1]}.{:else if mode === 'year'}Compared with each one's average over the 100 years before {sel.y}.{:else}A day is the 24 hours ending 08:30 IST.{/if}
       </p>
     </div>
     <button class="glass dl" type="button" onclick={download} disabled={!sources}>Download CSV</button>
@@ -92,13 +123,13 @@
   {#if failed}
     <p class="sub">Could not load the state data.</p>
   {:else if !sources}
-    <p class="sub">Loading state averages…</p>
+    <p class="sub">Loading {areaName ? `${areaName}'s districts` : 'state averages'}…</p>
   {:else}
     <div class="scroll">
       <table>
         <thead>
           <tr>
-            <th><button type="button" onclick={() => sortBy('name')}>State{arrow('name')}</button></th>
+            <th><button type="button" onclick={() => sortBy('name')}>{areaName ? 'District' : 'State'}{arrow('name')}</button></th>
             <th class="num"><button type="button" onclick={() => sortBy('value')}>{mode === 'day' ? 'Rainfall' : 'Total'} (mm){arrow('value')}</button></th>
             {#if mode === 'day'}
               <th>IMD category</th>
@@ -110,7 +141,7 @@
         </thead>
         <tbody>
           {#each sorted as r (r.code)}
-            <tr class:india={r.india}>
+            <tr class:top={r.top}>
               <td>{r.name}</td>
               <td class="num tabular">{mm(r.value)}</td>
               {#if mode === 'day'}
@@ -135,7 +166,8 @@
       </table>
     </div>
     <p class="note">
-      Andaman &amp; Nicobar and Lakshadweep are outside IMD's rainfall grid. Click a column heading to sort.
+      {#if areaName}Districts: the 2021 district set (geoBoundaries). {:else}Andaman &amp; Nicobar and Lakshadweep are outside IMD's rainfall grid. {/if}Click
+      a column heading to sort.
     </p>
   {/if}
 </section>
@@ -205,7 +237,7 @@
   .num {
     text-align: right;
   }
-  tr.india td {
+  tr.top td {
     font-weight: 700;
     background: rgba(255, 255, 255, 0.08);
   }

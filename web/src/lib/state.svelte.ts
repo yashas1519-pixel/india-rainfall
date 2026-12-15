@@ -75,6 +75,8 @@ class AppState {
   mapShow = $state<'total' | 'mean'>('total');
   /** Smooth shading between grid points (default) or the raw 27 km grid squares (?style=grid). */
   mapStyle = $state<'smooth' | 'grid'>('smooth');
+  /** Map zoomed to one state (?area=KA), or all India (null). */
+  mapArea = $state<string | null>(null);
   saved = $state<Place[]>(readLS<Place[]>(LS_SAVED) ?? []);
   /** UI overlays */
   searchOpen = $state(false);
@@ -145,6 +147,7 @@ class AppState {
     if (this.view !== 'overview') q.set('view', this.view);
     if (this.view === 'map' && this.mapMode !== 'day') q.set('map', this.mapMode === 'year' && this.mapShow === 'mean' ? 'year-vs-mean' : this.mapMode);
     if (this.view === 'map' && this.mapStyle === 'grid') q.set('style', 'grid');
+    if (this.view === 'map' && this.mapArea) q.set('area', this.mapArea);
     return '?' + q.toString().replace(/%3A/g, ':');
   }
 
@@ -178,6 +181,8 @@ class AppState {
     this.mapMode = known === 'month' ? 'month' : known ? 'year' : 'day';
     this.mapShow = known === 'year-vs-mean' ? 'mean' : 'total';
     this.mapStyle = q.get('style') === 'grid' ? 'grid' : 'smooth';
+    const area = (q.get('area') ?? '').toUpperCase();
+    this.mapArea = /^[A-Z]{2}$/.test(area) && data.mapStates().some((s) => s.code === area) ? area : null;
     return { place: hasPlace, date: d != null };
   }
 

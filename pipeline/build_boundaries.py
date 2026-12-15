@@ -8,6 +8,15 @@ The 2018 files predate the Ladakh Union Territory (2019), so the Jammu & Kashmir
 state boundaries the project already uses (external/geoboundaries, DataMeet, CC BY 2.5 IN): Ladakh is the old
 Leh and Kargil districts, and only that shared line is taken. Everything else is Survey of India linework.
 
+Also writes one file per state for the Map's state view, web/public/geo/states/{code}.json:
+  {"code", "name", "bbox": [minLon, minLat, maxLon, maxLat], "outline": [ring, ...], "districts": [line, ...]}
+  The outline is the Survey of India state polygon (Jammu & Kashmir split from Ladakh along the 2019 line; Dadra &
+  Nagar Haveli and Daman & Diu merged). District lines are the internal edges of the 2021 district set the app uses
+  for district averages (external/geoboundaries/IND-ADM2_simplified.geojson, geoBoundaries gbOpen, ODbL 1.0): only
+  edges shared by two real districts are drawn. That file has no districts for PoK and one "DATA NOT AVAILABLE"
+  placeholder for Gilgit-Baltistan and Aksai Chin, so the edges facing those areas (which follow the Line of Control and
+  the Line of Actual Control, not drawn on Survey of India's maps) are never drawn.
+
 Writes web/public/geo/india-boundaries.json:
   {"source": ..., "outline": [[ring], ...], "states": [[line], ...]}   (rings and lines are flat [lon, lat, lon, lat, ...]
   arrays in degrees, 3 decimals ≈ 100 m; the outline is India's land area incl. all territory shown by Survey of India.)
@@ -16,6 +25,7 @@ Usage: python3 -I pipeline/build_boundaries.py [--inspect]
 """
 import json
 import math
+import re
 import struct
 import sys
 from pathlib import Path
@@ -28,6 +38,11 @@ ROOT = Path(__file__).resolve().parent.parent
 SOI = ROOT / "external" / "soi"
 GEOB = ROOT / "external" / "geoboundaries" / "IND-ADM1_simplified.geojson"
 OUT = ROOT / "web" / "public" / "geo" / "india-boundaries.json"
+STATES_OUT = ROOT / "web" / "public" / "geo" / "states"
+ADM2 = ROOT / "external" / "geoboundaries" / "IND-ADM2_simplified.geojson"
+INDEX = ROOT / "data" / "v2025" / "regions" / "index.json"
+DISTRICT_SIMPLIFY = 0.004  # degrees (~400 m): states are drawn much larger than India
+DISTRICT_INSET = 0.02      # degrees: district edges closer than this to the state's edge are the state edge itself
 
 R = 6378137.0          # Web Mercator sphere (the files' .prj: WGS_1984_Web_Mercator_Auxiliary_Sphere)
 SIMPLIFY = 0.01        # degrees (~1 km): 25x finer than one 0.25° grid cell (~27 km), well below a screen pixel
@@ -183,9 +198,71 @@ def main():
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(out, separators=(",", ":")))
+    state_files(srecs, sgeoms, gb)
     npts = sum(len(r) for r in out["outline"]) // 2 + sum(len(r) for r in out["states"]) // 2
     print(f"wrote {OUT.relative_to(ROOT)}: {len(out['outline'])} outline rings, {len(out['states'])} state lines, "
           f"{npts:,} points, {OUT.stat().st_size / 1024:.0f} KB; India bounds {[round(v, 2) for v in india.bounds]}")
+
+
+def norm(name: str) -> str:
+    return re.sub(r"[^a-z]", "", name.lower().replace("&", "and"))
+
+
+def state_files(srecs, sgeoms, gb) -> None:
+    """One outline + district-lines file per state in regions/index.json (states with IMD cells only)."""
+    soi: dict[str, list] = {}
+    for r, g in zip(srecs, sgeoms):
+        soi.setdefault(norm(r["state"]), []).append(g)
+    soi_union = {k: shapely.make_valid(shapely.union_all(v)) for k, v in soi.items()}
+
+    # Ladakh (2019): the part of Survey of India's Jammu & Kashmir that is not in the DataMeet J&K polygon. Keep its
+    # largest piece only (slivers along J&K's outer border, where the two sources differ slightly, stay with J&K).
+    soi_jk = soi_union[norm("Jammu & Kashmir")]
+    rest = shapely.difference(soi_jk, shapely.make_valid(gb["Jammu & Kashmir"]))
+    ladakh = max(getattr(rest, "geoms", [rest]), key=lambda p: p.area)
+    polys = {
+        "JK": shapely.make_valid(shapely.difference(soi_jk, ladakh)),
+        "LA": ladakh,
+        "DD": shapely.make_valid(shapely.union_all([soi_union[norm("Dadar & Nagar Haveli")], soi_union[norm("Daman & Diu")]])),
+    }
+
+    districts = [
+        shapely.make_valid(shape(f["geometry"])) for f in json.loads(ADM2.read_text())["features"]
+        if not re.search(r"data\s*not\s*available", f["properties"]["shapeName"], re.I)
+    ]
+    dtree = shapely.STRtree(districts)
+
+    STATES_OUT.mkdir(parents=True, exist_ok=True)
+    for st in json.loads(INDEX.read_text())["states"]:
+        if not st.get("cells"):
+            continue  # outside IMD's grid (Andaman & Nicobar, Lakshadweep)
+        poly = polys.get(st["code"]) or soi_union.get(norm(st["name"]))
+        if poly is None:
+            raise SystemExit(f"no Survey of India polygon for {st['code']} {st['name']}")
+        parts = [p for p in getattr(poly, "geoms", [poly]) if p.geom_type == "Polygon" and p.area >= MIN_ISLAND / 4]
+        poly = shapely.MultiPolygon(parts) if len(parts) > 1 else parts[0]
+        inner = poly.buffer(-DISTRICT_INSET)
+        near = list(dtree.query(poly))
+        shared = []  # edges two districts share (each once)
+        for a in near:
+            for b in dtree.query(districts[a]):
+                if b <= a:
+                    continue
+                e = shapely.intersection(districts[a].boundary, districts[b].buffer(SNAP))
+                if not e.is_empty and e.length > 0:
+                    shared.append(e)
+        edges = shapely.union_all(shared) if shared else shapely.MultiLineString()
+        dlines = shapely.simplify(shapely.line_merge(shapely.intersection(edges, inner)), DISTRICT_SIMPLIFY)
+        doc = {
+            "code": st["code"],
+            "name": st["name"],
+            "bbox": [round(v, 3) for v in poly.bounds],
+            "outline": rings_of(shapely.simplify(poly, DISTRICT_SIMPLIFY, preserve_topology=True)),
+            "districts": [ln for ln in lines_of(dlines) if len(ln) >= 4],
+        }
+        (STATES_OUT / f"{st['code']}.json").write_text(json.dumps(doc, separators=(",", ":")))
+    files = sorted(STATES_OUT.glob("*.json"))
+    print(f"wrote {len(files)} state files to {STATES_OUT.relative_to(ROOT)}: {sum(f.stat().st_size for f in files) / 1024:.0f} KB in all")
 
 
 if __name__ == "__main__":
