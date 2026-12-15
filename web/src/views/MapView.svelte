@@ -134,6 +134,8 @@
   const areaInfo = $derived(app.mapArea ? data.resolveRegion({ kind: 'state', code: app.mapArea }) : null);
   /** The state's grid cells (mostly inside it): the ones counted in the headline. */
   const areaCells = $derived(areaInfo ? new Set(data.cellsOf(areaInfo)) : null);
+  /** A UT smaller than the grid (Chandigarh, Delhi, Puducherry): no cell lies mostly inside it, so nothing to count. */
+  const tinyArea = $derived(!!areaRef && areaCells?.size === 0);
   let areaGeo = $state.raw<data.StateGeo | null>(null);
   $effect(() => {
     const code = app.mapArea;
@@ -532,6 +534,11 @@
             ? ` in ${areaRef.name}`
             : ''} ({deficit.pct}%) got at least 20% less rain than their 100-year average
         </p>
+      {:else if dep && tinyArea && period}
+        <p class="headline small">
+          {areaRef?.name} is smaller than the 27 km grid, so no grid cell lies mostly inside it. Its area-weighted average
+          is in the table below.
+        </p>
       {/if}
     </div>
     <div class="controls">
@@ -811,6 +818,10 @@
   .headline {
     margin-top: 6px;
     font-size: 15px;
+  }
+  .headline.small {
+    font-size: 14px;
+    max-width: 60ch;
   }
   .headline strong {
     font-size: 22px;
