@@ -117,7 +117,7 @@
                 <td>
                   {#if r.value != null}
                     {@const k = intensityOf(r.value)}
-                    <span class="chip" style:background={INTENSITY_COLORS[k]} class:dark={k !== 'none' && k !== 'very_light' && k !== 'light'}>{INTENSITY_LABEL[k]}</span>
+                    <span class="pill" style:background={INTENSITY_COLORS[k]} class:dark={k !== 'none' && k !== 'very_light' && k !== 'light'}>{INTENSITY_LABEL[k]}</span>
                   {:else}—{/if}
                 </td>
               {:else}
@@ -125,7 +125,7 @@
                 <td>
                   {#if r.pct != null}
                     {@const c = departureCategory(r.pct)}
-                    <span class="chip tabular" style:background={DEPARTURE_COLORS[c]} class:dark={darkInk.has(c)} title={DEPARTURE_LABEL[c]}>{pctText(r.pct)}<span class="cat"> · {DEPARTURE_LABEL[c]}</span></span>
+                    <span class="pill tabular" style:background={DEPARTURE_COLORS[c]} class:dark={darkInk.has(c)} title={DEPARTURE_LABEL[c]}>{pctText(r.pct)}<span class="cat"> · {DEPARTURE_LABEL[c]}</span></span>
                   {:else}—{/if}
                 </td>
               {/if}
@@ -209,7 +209,7 @@
     font-weight: 700;
     background: rgba(255, 255, 255, 0.08);
   }
-  .chip {
+  .pill {
     display: inline-block;
     line-height: 1.45;
     vertical-align: middle;
@@ -220,7 +220,7 @@
     color: #10232a;
     text-shadow: none;
   }
-  .chip.dark {
+  .pill.dark {
     color: #fff;
   }
   @media (max-width: 600px) {
