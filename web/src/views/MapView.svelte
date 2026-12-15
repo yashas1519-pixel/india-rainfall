@@ -11,6 +11,7 @@
     intensityOf, MIN_ANNUAL_MEAN, MISSING, MONTHS,
   } from '../lib/domain';
   import { dilate, parseColor, rasterize, type RGBA } from '../lib/smooth';
+  import StateTable from '../components/StateTable.svelte';
 
   type Mode = MapMode;
   const mode = $derived(app.mapMode); // in app state so links can open a given map (?map=year-vs-mean)
@@ -456,6 +457,7 @@
 </script>
 
 <section class="view-map" aria-labelledby="map-title">
+  <div class="screen">
   <header class="top">
     <div>
       <h1 id="map-title">Map</h1>
@@ -557,9 +559,15 @@
           <button type="button" aria-pressed={app.mapStyle === k} onclick={() => (app.mapStyle = k as 'smooth' | 'grid')}>{label}</button>
         {/each}
       </div>
+      <button class="glass jump" type="button" onclick={() => document.getElementById('state-averages')?.scrollIntoView({ behavior: 'smooth' })}>
+        State averages ↓
+      </button>
       <p class="hint">Click the map to open that place in Overview.</p>
     </aside>
   </div>
+  </div>
+
+  <StateTable {mode} day={app.day} />
 </section>
 
 <style>
@@ -733,6 +741,22 @@
   }
   .style-seg {
     margin-top: 16px;
+  }
+  .screen {
+    flex: none;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .jump {
+    display: block;
+    margin-top: 12px;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
   }
   .hint {
     margin-top: 14px;
