@@ -11,6 +11,7 @@
     intensityOf, MIN_ANNUAL_MEAN, MISSING, MONTHS,
   } from '../lib/domain';
   import { dilate, parseColor, rasterize, type RGBA } from '../lib/smooth';
+  import StateTable from '../components/StateTable.svelte';
 
   type Mode = MapMode;
   const mode = $derived(app.mapMode); // in app state so links can open a given map (?map=year-vs-mean)
@@ -20,6 +21,8 @@
   const period = $derived(data.meanPeriod(dateFromIndex(app.day).y)); // the 100 years before the selected year
   const firstComparable = data.meta.first_year + MEAN_YEARS;
   const sel = $derived(dateFromIndex(app.day));
+  const states = data.mapStates(); // the Region menu: states with IMD grid cells
+  const areaRef = $derived(app.mapArea ? (states.find((st) => st.code === app.mapArea) ?? null) : null);
 
   // ------------------------------------------------------------ load the field for the period
   let values = $state.raw<Uint16Array | null>(null);
@@ -49,7 +52,8 @@
   });
 
   const title = $derived(
-    mode === 'day'
+    (areaRef ? `${areaRef.name} · ` : '') +
+    (mode === 'day'
       ? `Rainfall on ${formatDate(app.day, 'long')}`
       : mode === 'month'
         ? `${MONTHS[sel.m - 1]} ${sel.y} total`
@@ -57,7 +61,7 @@
           ? period
             ? `${sel.y} annual total against the 100 years before it (${period[0]}–${period[1]})`
             : `${sel.y}: no 100-year comparison (the record starts in ${data.meta.first_year})`
-          : `${sel.y} annual total`,
+          : `${sel.y} annual total`),
   );
   const legend = $derived(
     dep
@@ -84,6 +88,7 @@
     if (!dep || !values || !means || status !== 'ready') return null;
     let low = 0, n = 0;
     for (let i = 0; i < values.length; i++) {
+      if (areaCells && !areaCells.has(i)) continue;
       const p = annualDeparture(values[i], means[i]);
       if (p == null) continue;
       n++;
@@ -112,7 +117,7 @@
 
   // ------------------------------------------------------------ projection
   const g = data.grid;
-  const bounds = (() => {
+  const indiaBounds = (() => {
     let r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity;
     for (let i = 0; i < g.nCells; i++) {
       r0 = Math.min(r0, g.rowOf[i]); r1 = Math.max(r1, g.rowOf[i]);
@@ -122,9 +127,37 @@
     const { lat0, lon0, step } = g.spec;
     r0 = Math.min(r0, Math.floor((6.6 - lat0) / step)); r1 = Math.max(r1, Math.ceil((37.2 - lat0) / step));
     c0 = Math.min(c0, Math.floor((68.0 - lon0) / step)); c1 = Math.max(c1, Math.ceil((97.5 - lon0) / step));
+    return { r0, r1, c0, c1 };
+  })();
+
+  // ------------------------------------------------------------ zoom to a state (?area=KA)
+  const areaInfo = $derived(app.mapArea ? data.resolveRegion({ kind: 'state', code: app.mapArea }) : null);
+  /** The state's grid cells (mostly inside it): the ones counted in the headline. */
+  const areaCells = $derived(areaInfo ? new Set(data.cellsOf(areaInfo)) : null);
+  /** A UT smaller than the grid (Chandigarh, Delhi, Puducherry): no cell lies mostly inside it, so nothing to count. */
+  const tinyArea = $derived(!!areaRef && areaCells?.size === 0);
+  let areaGeo = $state.raw<data.StateGeo | null>(null);
+  $effect(() => {
+    const code = app.mapArea;
+    areaGeo = null;
+    if (code) data.loadStateGeo(code).then((gg) => { if (app.mapArea === code) areaGeo = gg; });
+  });
+
+  const bounds = $derived.by(() => {
+    const { lat0, lon0, step, nlat, nlon } = g.spec;
+    let { r0, r1, c0, c1 } = indiaBounds;
+    if (areaRef) {
+      const [x0, y0, x1, y1] = areaRef.bbox;
+      r0 = Math.floor((y0 - lat0) / step) - 1; r1 = Math.ceil((y1 - lat0) / step) + 1;
+      c0 = Math.floor((x0 - lon0) / step) - 1; c1 = Math.ceil((x1 - lon0) / step) + 1;
+      const MIN = 8; // at least 2° each way, so a small state keeps some surroundings
+      if (r1 - r0 < MIN) { const m = (r0 + r1) / 2; r0 = Math.floor(m - MIN / 2); r1 = Math.ceil(m + MIN / 2); }
+      if (c1 - c0 < MIN) { const m = (c0 + c1) / 2; c0 = Math.floor(m - MIN / 2); c1 = Math.ceil(m + MIN / 2); }
+      r0 = Math.max(0, r0); r1 = Math.min(nlat - 1, r1); c0 = Math.max(0, c0); c1 = Math.min(nlon - 1, c1);
+    }
     const midLat = lat0 + ((r0 + r1) / 2) * step;
     return { r0, r1, c0, c1, kx: Math.cos((midLat * Math.PI) / 180) };
-  })();
+  });
 
   let host: HTMLDivElement;
   let canvas: HTMLCanvasElement;
@@ -189,9 +222,9 @@
   const shade = $derived.by(() => {
     const f = field;
     if (!f || W < 10 || H < 10) return null;
-    const { sx, sy, ox, oy } = proj, { r0, r1, c0, c1 } = bounds;
-    const x0 = Math.floor(ox), y0 = Math.floor(oy);
-    const cw = Math.ceil(ox + (c1 - c0 + 1) * sx) - x0, ch = Math.ceil(oy + (r1 - r0 + 1) * sy) - y0;
+    const { sx, sy, ox, oy } = proj, { r1, c0 } = bounds;
+    // the whole canvas (not just the bounds), so a zoomed state's surroundings are shaded too; outside the grid is NaN
+    const x0 = 0, y0 = 0, cw = Math.ceil(W), ch = Math.ceil(H);
     const k = Math.min(window.devicePixelRatio || 1, 1.5); // raster pixels per CSS pixel
     const w = Math.max(1, Math.round(cw * k)), h = Math.max(1, Math.round(ch * k));
     const px = rasterize(f.values, g.spec.nlat, g.spec.nlon, w, h, {
@@ -205,24 +238,33 @@
     return { img, x: x0, y: y0, w: cw, h: ch };
   });
 
+  /** Flat [lon, lat, ...] lines -> a canvas path in the current projection. */
+  function toPath(lines: number[][], close: boolean): Path2D {
+    const { sx, sy, ox, oy } = proj, { lon0, lat0, step } = g.spec, { c0, r1 } = bounds;
+    const p = new Path2D();
+    for (const l of lines) {
+      for (let i = 0; i < l.length; i += 2) {
+        const x = ox + ((l[i] - lon0) / step - c0 + 0.5) * sx, y = oy + (r1 - (l[i + 1] - lat0) / step + 0.5) * sy;
+        if (i) p.lineTo(x, y);
+        else p.moveTo(x, y);
+      }
+      if (close) p.closePath();
+    }
+    return p;
+  }
+
   /** India's outline (for clipping and the border line) and the state lines, projected to the canvas. */
   const geoPaths = $derived.by(() => {
     const b = geo;
     if (!b || W < 10 || H < 10) return null;
-    const { sx, sy, ox, oy } = proj, { lon0, lat0, step } = g.spec, { c0, r1 } = bounds;
-    const toPath = (lines: number[][], close: boolean) => {
-      const p = new Path2D();
-      for (const l of lines) {
-        for (let i = 0; i < l.length; i += 2) {
-          const x = ox + ((l[i] - lon0) / step - c0 + 0.5) * sx, y = oy + (r1 - (l[i + 1] - lat0) / step + 0.5) * sy;
-          if (i) p.lineTo(x, y);
-          else p.moveTo(x, y);
-        }
-        if (close) p.closePath();
-      }
-      return p;
-    };
     return { outline: toPath(b.outline, true), states: toPath(b.states, false) };
+  });
+
+  /** The zoomed state's outline and district lines. */
+  const areaPaths = $derived.by(() => {
+    const a = areaGeo;
+    if (!a || !app.mapArea || W < 10 || H < 10) return null;
+    return { outline: toPath(a.outline, true), districts: toPath(a.districts, false) };
   });
 
   function cellAtPx(px: number, py: number): { row: number; col: number; id: number | null } {
@@ -381,6 +423,15 @@
         ctx.fill();
       }
     }
+    // zoomed to a state: dim everything outside it
+    const ap = areaPaths;
+    if (ap) {
+      const outside = new Path2D();
+      outside.rect(0, 0, W, H);
+      outside.addPath(ap.outline);
+      ctx.fillStyle = 'rgba(8,26,32,0.55)';
+      ctx.fill(outside, 'evenodd');
+    }
     // Survey of India boundaries: state lines, then India's border on top (each with a dark halo for contrast)
     if (gp) {
       ctx.lineJoin = 'round';
@@ -397,6 +448,22 @@
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 1.4;
       ctx.stroke(gp.outline);
+    }
+    if (ap) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,20,28,0.35)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke(ap.districts);
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke(ap.districts);
+      ctx.strokeStyle = 'rgba(0,20,28,0.6)';
+      ctx.lineWidth = 4;
+      ctx.stroke(ap.outline);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke(ap.outline);
     }
     const ring = (id: number, r: number, width: number) => {
       const cx = xOf(g.colOf[id]) + sx / 2, cy = yOf(g.rowOf[id]) + sy / 2;
@@ -416,7 +483,7 @@
     };
     // region focus: dim everything else (strong), then trace the outer edges of the cell set with a glow
     const f = focus;
-    if (f && f.cells.size && (f.strong || !smooth)) {
+    if (f && f.cells.size && !ap && (f.strong || !smooth)) {
       if (f.strong) {
         ctx.fillStyle = 'rgba(8,26,32,0.38)';
         ctx.beginPath();
@@ -456,18 +523,33 @@
 </script>
 
 <section class="view-map" aria-labelledby="map-title">
+  <div class="screen">
   <header class="top">
     <div>
       <h1 id="map-title">Map</h1>
       <p class="sub">{title}{#if focusNote}<span class="focus"> · {focusNote}</span>{/if}</p>
       {#if deficit}
         <p class="headline">
-          <strong class="tabular">{deficit.low.toLocaleString('en-IN')}</strong> of {deficit.n.toLocaleString('en-IN')} grid cells
-          ({deficit.pct}%) got at least 20% less rain than their 100-year average
+          <strong class="tabular">{deficit.low.toLocaleString('en-IN')}</strong> of {deficit.n.toLocaleString('en-IN')} grid cells{areaRef
+            ? ` in ${areaRef.name}`
+            : ''} ({deficit.pct}%) got at least 20% less rain than their 100-year average
+        </p>
+      {:else if dep && tinyArea && period}
+        <p class="headline small">
+          {areaRef?.name} is smaller than the 27 km grid, so no grid cell lies mostly inside it. Its area-weighted average
+          is in the table below.
         </p>
       {/if}
     </div>
     <div class="controls">
+      <label class="glass year-pick area-pick">
+        <select aria-label="Region" value={app.mapArea ?? ''} onchange={(e) => (app.mapArea = e.currentTarget.value || null)}>
+          <option value="">All India</option>
+          {#each states as st (st.code)}
+            <option value={st.code}>{st.name}</option>
+          {/each}
+        </select>
+      </label>
       <div class="seg glass" role="group" aria-label="Period">
         {#each [['day', 'Day'], ['month', 'Month'], ['year', 'Year']] as [k, label]}
           <button type="button" aria-pressed={mode === k} onclick={() => (app.mapMode = k as Mode)}>{label}</button>
@@ -557,9 +639,15 @@
           <button type="button" aria-pressed={app.mapStyle === k} onclick={() => (app.mapStyle = k as 'smooth' | 'grid')}>{label}</button>
         {/each}
       </div>
+      <button class="glass jump" type="button" onclick={() => document.getElementById('state-averages')?.scrollIntoView({ behavior: 'smooth' })}>
+        {app.mapArea ? 'District averages ↓' : 'State averages ↓'}
+      </button>
       <p class="hint">Click the map to open that place in Overview.</p>
     </aside>
   </div>
+  </div>
+
+  <StateTable {mode} day={app.day} area={app.mapArea} />
 </section>
 
 <style>
@@ -618,6 +706,10 @@
     background: transparent
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
       no-repeat right 11px center;
+  }
+  .area-pick select {
+    max-width: 16em;
+    text-overflow: ellipsis;
   }
   .year-pick option {
     color: #10343a;
@@ -727,12 +819,32 @@
     margin-top: 6px;
     font-size: 15px;
   }
+  .headline.small {
+    font-size: 14px;
+    max-width: 60ch;
+  }
   .headline strong {
     font-size: 22px;
     color: #f8a868;
   }
   .style-seg {
     margin-top: 16px;
+  }
+  .screen {
+    flex: none;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .jump {
+    display: block;
+    margin-top: 12px;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
   }
   .hint {
     margin-top: 14px;
