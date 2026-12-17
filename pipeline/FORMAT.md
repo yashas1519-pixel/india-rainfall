@@ -33,6 +33,7 @@ If the data layout changes in an incompatible way, bump the folder name. Never c
 | `maps/monthly/{YYYY}.bin` | Uint16 | `[12 × n_cells]` month-major monthly totals, **whole mm** |
 | `maps/annual.bin` | Uint16 | `[n_years × n_cells]` year-major (from `first_year`) annual totals, **whole mm** |
 | `maps/normals.bin` | Float32 | `[12 × n_cells]` month-major **mean monthly total (mm)** over the normal period (1971–2020) |
+| `maps/rainy_days.bin` | Uint16 | `[n_years × n_cells]` year-major **rainy days** per cell: days with a raw value ≥ 2.5 mm (whole days); `65535` if any day of that year is missing for the cell. Only when `meta.has_rainy_days` |
 
 `maps/daily/…` and `maps/monthly/…` files exist only for years listed in `meta.years_present`. `cells/`, `regions/` and
 `annual.bin` always span all years and use `65535` for absent ones.
@@ -59,6 +60,7 @@ Normals use only complete years within the normal period. `meta.normal_years_use
   "normal_years_used": [1971, "..."],
   "has_regions": false,
   "has_places": false,
+  "has_rainy_days": false,
   "built_at": "2026-12-12T18:00:00Z",
   "source": "India Meteorological Department (IMD) Pune, 0.25° daily gridded rainfall",
   "citation": "Pai D.S. et al. (2014), MAUSAM 65(1), 1–18"
@@ -99,6 +101,13 @@ only map shape is IMD's grid, which avoids drawing India's outer border from non
 - **Area-weighted mean** over overlapping land cells. Weight = area of (cell square ∩ polygon) in deg² × cos(cell latitude).
 - **Missing days:** a value is missing (`65535`) only if every contributing cell is missing that day. Otherwise the weights are renormalised over the cells present.
 - **States** use the sum of their districts' weights, so a state is exactly the union of its districts and the two always nest.
+
+`regions/rainy_days.bin` (only when `meta.has_rainy_days`): Uint16 `[n_units × n_years]` unit-major, **tenths of a day**.
+- Units: `0` = All India, then `1 + stateIdx`, then `1 + n_states + districtIdx`.
+- Value: the weighted mean of `maps/rainy_days.bin` over the unit's cells with a complete year, using the same weights as
+  the rainfall series (All India: cos(latitude); a state is the sum of its districts).
+- `65535` if those cells carry less than 90% of the unit's weight, or the unit has no cells. In v2025 that means
+  Andaman & Nicobar and Lakshadweep, plus Gujarat and 6 Saurashtra districts in 2023 (79 cells miss one day).
 
 `regions/cell_region.bin`: Int16 `[n_cells × 2]`, cell-major (`[c0.state, c0.district, c1.state, c1.district, …]`).
 - Each cell gets the district covering the largest share of it, plus that district's state.
@@ -145,7 +154,9 @@ Attribution, shown on the About page:
 
 ## Domain rules the frontend uses (IMD definitions)
 
-- **Rainy day:** ≥ 2.5 mm.
+- **Rainy day:** ≥ 2.5 mm. `maps/rainy_days.bin` applies this to the raw (unrounded) values. The browser's own counts from
+  0.1 mm shards (e.g. a month's rainy days) use `value >= 25`, which also counts raw 2.45–2.49 mm days, so they can be a
+  day or two higher.
 - **Daily intensity:**
 
   | mm | Category |

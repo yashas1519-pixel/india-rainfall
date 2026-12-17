@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dayIndex, MISSING } from './domain';
-import { hundredYearMean, periodValue, toCsv } from './stateTable';
+import { hundredYearMean, meanOfYearsBefore, periodValue, rainyValue, toCsv } from './stateTable';
 
 const N_DAYS = dayIndex(2025, 12, 31) + 1;
 /** 1901–2025 series of a constant tenths-of-mm value, with optional overrides. */
@@ -56,5 +56,25 @@ describe('state averages table', () => {
     expect(toCsv(['State', 'mm'], [['Jammu & Kashmir', 1.5], ['Dadra, Daman "DD"', null]])).toBe(
       'State,mm\r\nJammu & Kashmir,1.5\r\n"Dadra, Daman ""DD""",\r\n',
     );
+  });
+
+  it('gives rainy days with the 100-year mean before the year and the difference in days', () => {
+    const per = Array.from({ length: 125 }, (_, k) => 60 + (k % 2)); // 1901: 60, 1902: 61, …
+    per[2025 - 1901] = 70.4;
+    const r = rainyValue(per, 2025); // 1925–2024: 50 x 60 and 50 x 61
+    expect(r.value).toBe(70.4);
+    expect(r.ref).toBeCloseTo(60.5);
+    expect(r.pct).toBe(9.9);
+    expect(rainyValue(per, 2000)).toEqual({ value: 61, ref: null, pct: null }); // no 100 earlier years
+  });
+
+  it('needs 95 of the 100 years for the rainy-day mean', () => {
+    const per: (number | null)[] = Array(125).fill(50);
+    for (let y = 1930; y < 1935; y++) per[y - 1901] = null; // 5 missing: still 95
+    expect(meanOfYearsBefore(per, 2025)).toBe(50);
+    per[1935 - 1901] = null; // 6 missing
+    expect(meanOfYearsBefore(per, 2025)).toBeNull();
+    per[2025 - 1901] = null;
+    expect(rainyValue(per, 2025)).toEqual({ value: null, ref: null, pct: null });
   });
 });

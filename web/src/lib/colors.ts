@@ -39,6 +39,10 @@ export const INTENSITY_LEGEND = INTENSITIES.map((k) => ({ key: k, label: INTENSI
 /** mm thresholds for monthly and annual totals (lower bounds of steps 1..n). */
 export const MONTH_STEPS = [1, 50, 100, 200, 400, 800];
 export const YEAR_STEPS = [1, 500, 1000, 1500, 2500, 4000];
+/** Rainy days in a year (lower bounds): 0, 1–19, 20–39, 40–59, 60–89, 90–129, ≥ 130. Across India the middle half of
+ *  cells usually has ~35–90, Rajasthan's desert under 20, the west coast and the north-east 130 or more. */
+export const RAINY_STEPS = [1, 20, 40, 60, 90, 130];
+export const RAINY_LEGEND = [{ label: '0', color: DRY }, ...stepLegend(RAINY_STEPS).slice(1)];
 
 /**
  * Colour for a total in mm against ascending thresholds (lower bounds):

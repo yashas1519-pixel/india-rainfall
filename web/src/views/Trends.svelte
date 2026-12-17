@@ -5,7 +5,7 @@
   import { INTENSITY_LEGEND, intensityColor } from '../lib/colors';
   import {
     annualTotals, dateFromIndex, dayIndex, daysInMonth, daysInYear, DEPARTURE_LABEL, departureCategory, departurePct,
-    fmtMm, fmtPct, formatDate, INTENSITY_LABEL, intensityOf, MONTHS, MONTHS_SHORT, monthlyTotals, movingAverage,
+    fmtMm, fmtPct, formatDate, INTENSITY_LABEL, intensityOf, MISSING, MONTHS, MONTHS_SHORT, monthlyTotals, movingAverage,
     START_YEAR, valueAt, weekday, yearStats,
   } from '../lib/domain';
 
@@ -49,6 +49,27 @@
 
   // ------------------------------------------------------------ stats line
   const ys = $derived(s && hasYear ? yearStats(s, year) : null);
+  // Rainy days as on the Map: IMD's >= 2.5 mm on the raw data (pipeline/build_rainy_days.py). The 0.1 mm series would
+  // also count raw 2.45–2.49 mm days. A region gets the area-weighted average of its cells' counts.
+  let rainyYear = $state<{ key: string; v: number | null } | null>(null);
+  const rainyKey = $derived(`${year}|${placeData.region ? `${placeData.region.kind}:${placeData.region.ref.code}` : placeData.cellId}`);
+  $effect(() => {
+    const key = rainyKey, y = year, id = placeData.cellId, reg = placeData.region;
+    if (!data.meta.has_rainy_days || !hasYear) return;
+    const done = (v: number | null) => { if (rainyKey === key) rainyYear = { key, v }; };
+    if (reg) {
+      data.loadRainyRegions().then((all) => done(data.rainyDaysOf(all, { kind: reg.kind, code: reg.ref.code })?.[y - START_YEAR] ?? null), () => done(null));
+    } else if (id != null) {
+      data.loadRainyDaysMap(y).then((v) => done(v[id] === MISSING ? null : v[id]), () => done(null));
+    }
+  });
+  const rainyText = $derived.by(() => {
+    if (!ys) return '—';
+    if (!data.meta.has_rainy_days) return String(ys.rainyDays);
+    if (rainyYear?.key !== rainyKey) return '…';
+    const v = rainyYear.v;
+    return v == null ? '—' : placeData.region ? v.toFixed(1) : String(v);
+  });
 
   // ------------------------------------------------------------ (2) annual totals (uPlot)
   let chartEl = $state<HTMLDivElement>();
@@ -205,7 +226,7 @@
     {#if ready && ys}
       <ul class="stats glass" aria-label="Year summary">
         <li><span class="k">Year total</span><span class="v tabular">{ys.total != null ? `${fmtMm(ys.total, 0)} mm` : `${ys.present} of ${ys.days} days`}</span></li>
-        <li><span class="k">Rainy days</span><span class="v tabular">{ys.rainyDays}</span></li>
+        <li><span class="k">Rainy days</span><span class="v tabular" title={placeData.region ? 'Average over the grid cells in this area' : undefined}>{rainyText}</span></li>
         <li><span class="k">Heavy-rain days</span><span class="v tabular">{ys.heavyDays}</span></li>
         <li>
           <span class="k">Heaviest day</span>

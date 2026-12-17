@@ -63,8 +63,11 @@ export const regionPlace = (r: RegionInfo): Place => ({
 });
 
 export type MapMode = 'day' | 'month' | 'year';
-/** `?map=` values: the Map view's period, plus Year compared with the 100 years before it. */
-const MAP_PARAMS = ['month', 'year', 'year-vs-mean'] as const;
+/** Year mode: annual totals, their departure from the 100 years before, or the number of rainy days. */
+export type MapShow = 'total' | 'mean' | 'rainy';
+/** `?map=` values: the Map view's period, plus Year compared with the 100 years before it, and Year's rainy days. */
+const MAP_PARAMS = ['month', 'year', 'year-vs-mean', 'rainy-days'] as const;
+const SHOW_PARAM: Record<MapShow, (typeof MAP_PARAMS)[number]> = { total: 'year', mean: 'year-vs-mean', rainy: 'rainy-days' };
 
 class AppState {
   place = $state<Place>(DEFAULT_PLACE);
@@ -72,7 +75,7 @@ class AppState {
   view = $state<View>('overview');
   /** Map view: period, and in Year mode totals or the departure from the 100 years before (kept in the URL). */
   mapMode = $state<MapMode>('day');
-  mapShow = $state<'total' | 'mean'>('total');
+  mapShow = $state<MapShow>('total');
   /** Smooth shading between grid points (default) or the raw 27 km grid squares (?style=grid). */
   mapStyle = $state<'smooth' | 'grid'>('smooth');
   /** Map zoomed to one state (?area=KA), or all India (null). */
@@ -145,7 +148,7 @@ class AppState {
     }
     q.set('date', toISODate(this.day));
     if (this.view !== 'overview') q.set('view', this.view);
-    if (this.view === 'map' && this.mapMode !== 'day') q.set('map', this.mapMode === 'year' && this.mapShow === 'mean' ? 'year-vs-mean' : this.mapMode);
+    if (this.view === 'map' && this.mapMode !== 'day') q.set('map', this.mapMode === 'year' ? SHOW_PARAM[this.mapShow] : this.mapMode);
     if (this.view === 'map' && this.mapStyle === 'grid') q.set('style', 'grid');
     if (this.view === 'map' && this.mapArea) q.set('area', this.mapArea);
     return '?' + q.toString().replace(/%3A/g, ':');
@@ -179,7 +182,7 @@ class AppState {
     const mp = q.get('map') as (typeof MAP_PARAMS)[number] | null;
     const known = mp && MAP_PARAMS.includes(mp) ? mp : null;
     this.mapMode = known === 'month' ? 'month' : known ? 'year' : 'day';
-    this.mapShow = known === 'year-vs-mean' ? 'mean' : 'total';
+    this.mapShow = known === 'year-vs-mean' ? 'mean' : known === 'rainy-days' && data.meta?.has_rainy_days ? 'rainy' : 'total';
     this.mapStyle = q.get('style') === 'grid' ? 'grid' : 'smooth';
     const area = (q.get('area') ?? '').toUpperCase();
     this.mapArea = /^[A-Z]{2}$/.test(area) && data.mapStates().some((s) => s.code === area) ? area : null;

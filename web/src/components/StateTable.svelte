@@ -1,16 +1,21 @@
 <script lang="ts">
   // Averages for the Map's period (day, month or year): one row per state with All India first, or, when the Map is
   // zoomed to a state, one row per district with the state first. Sortable; CSV download. Series load only once the
-  // table is near the screen.
+  // table is near the screen. In Year mode with "Rainy days" the rows are each area's average number of rainy days
+  // instead (regions/rainy_days.bin), against its own average over the 100 years before.
   import * as data from '../lib/data';
   import { isPlaceholder } from '../lib/regions';
   import { DEPARTURE_COLORS, INTENSITY_COLORS } from '../lib/colors';
   import { dateFromIndex, DEPARTURE_LABEL, departureCategory, formatDate, INTENSITY_LABEL, intensityOf, MONTHS, toISODate, type Series } from '../lib/domain';
-  import { periodValue, toCsv, type TablePeriod } from '../lib/stateTable';
+  import { periodValue, rainyValue, toCsv, type TablePeriod } from '../lib/stateTable';
+  import type { MapShow } from '../lib/state.svelte';
 
-  let { mode, day, area = null }: { mode: 'day' | 'month' | 'year'; day: number; area?: string | null } = $props();
+  let { mode, show = 'total', day, area = null }: { mode: 'day' | 'month' | 'year'; show?: MapShow; day: number; area?: string | null } = $props();
+  const rainy = $derived(mode === 'year' && show === 'rainy');
 
   type Source = { code: string; name: string; s: Series; top?: boolean };
+  /** Rainy days: one row per area, its yearly averages (index 0 = first year). */
+  type RainySource = { code: string; name: string; per: (number | null)[]; top?: boolean };
   let sources = $state.raw<Source[] | null>(null);
   let failed = $state(false);
 
@@ -26,9 +31,38 @@
   const areaIdx = $derived(area && idx ? idx.states.findIndex((st) => st.code === area) : -1);
   const areaName = $derived(areaIdx >= 0 ? idx!.states[areaIdx].name : '');
 
+  let rainySources = $state.raw<RainySource[] | null>(null);
+  // Both loaders share `token`, so a late answer for another mode or area is ignored, success or failure.
   let token = 0;
   $effect(() => {
-    if (!near) return;
+    if (!near || !rainy) return;
+    const t = ++token, a = areaIdx;
+    rainySources = null;
+    failed = false;
+    data.loadRainyRegions().then(
+      (all) => {
+        if (t !== token) return;
+        const rows: RainySource[] = [];
+        const add = (code: string, name: string, key: Parameters<typeof data.rainyDaysOf>[1], top = false) => {
+          const per = data.rainyDaysOf(all, key);
+          if (per) rows.push({ code, name, per, top });
+        };
+        if (a >= 0) {
+          const st = idx!.states[a];
+          add(st.code, st.name, { kind: 'state', code: st.code }, true);
+          for (const d of idx!.districts) if (d.state === a && d.cells > 0 && !isPlaceholder(d)) add(d.code, d.name, { kind: 'district', code: d.code });
+        } else {
+          add('IN', 'All India', null, true);
+          for (const st of idx?.states ?? []) if (st.cells > 0) add(st.code, st.name, { kind: 'state', code: st.code });
+        }
+        rainySources = rows;
+      },
+      () => { if (t === token) failed = true; },
+    );
+  });
+
+  $effect(() => {
+    if (!near || rainy) return;
     const t = ++token, a = areaIdx;
     sources = null;
     failed = false;
@@ -62,8 +96,11 @@
   );
 
   const rows = $derived(
-    (sources ?? []).map((src) => ({ ...src, ...periodValue(src.s, period, np, data.latestYear()) })),
+    rainy
+      ? (rainySources ?? []).map((src) => ({ code: src.code, name: src.name, top: src.top, ...rainyValue(src.per, sel.y) }))
+      : (sources ?? []).map((src) => ({ ...src, ...periodValue(src.s, period, np, data.latestYear()) })),
   );
+  const loaded = $derived(rainy ? !!rainySources : !!sources);
 
   type Key = 'name' | 'value' | 'ref' | 'pct';
   let sortKey = $state<Key>('name');
@@ -86,11 +123,17 @@
   const arrow = (k: Key) => (sortKey === k ? (asc ? ' ↑' : ' ↓') : '');
 
   const mm = (v: number | null) => (v == null ? '—' : v.toFixed(1));
+  const daysText = (d: number) => `${d > 0 ? '+' : d < 0 ? '−' : '±'}${Math.abs(d).toFixed(1)} days`;
   const pctText = (p: number) => `${p > 0 ? '+' : p < 0 ? '−' : '±'}${Math.abs(p)}%`;
   const darkInk = new Set(['large_deficient', 'large_excess', 'no_rain']);
 
   function download() {
     const who = areaName ? 'District' : 'State';
+    if (rainy) {
+      const head = [who, `Rainy days ${sel.y} (days with at least 2.5 mm, area average)`, `${refLabel} (days)`, 'Difference (days)'];
+      const body = sorted.map((r) => [r.name, r.value, r.ref == null ? null : +r.ref.toFixed(1), r.pct]);
+      return save(toCsv(head, body), area ? `district-rainy-days-${area}-${sel.y}.csv` : `state-rainy-days-${sel.y}.csv`);
+    }
     const head = mode === 'day'
       ? [who, `Rainfall ${toISODate(day)} (mm)`, 'IMD category']
       : [who, `Total ${label} (mm)`, `${refLabel} (mm)`, 'Departure (%)', 'Category'];
@@ -100,9 +143,12 @@
         : [r.name, r.value == null ? null : +r.value.toFixed(1), r.ref == null ? null : +r.ref.toFixed(1), r.pct, r.pct == null ? null : DEPARTURE_LABEL[departureCategory(r.pct)]],
     );
     const stamp = mode === 'day' ? toISODate(day) : mode === 'month' ? toISODate(day).slice(0, 7) : String(sel.y);
+    save(toCsv(head, body), area ? `district-rainfall-${area}-${stamp}.csv` : `state-rainfall-${stamp}.csv`);
+  }
+  function save(csv: string, name: string) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([toCsv(head, body)], { type: 'text/csv;charset=utf-8' }));
-    a.download = area ? `district-rainfall-${area}-${stamp}.csv` : `state-rainfall-${stamp}.csv`;
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
@@ -111,18 +157,23 @@
 <section id="state-averages" class="panel glass states" aria-labelledby="states-title" bind:this={section}>
   <header>
     <div>
-      <h2 id="states-title">{areaName ? `District averages · ${areaName}` : 'State averages'} · {label}</h2>
+      <h2 id="states-title">{rainy ? 'Rainy days' : areaName ? 'District averages' : 'State averages'}{rainy ? (areaName ? ` by district · ${areaName}` : ' by state') : areaName ? ` · ${areaName}` : ''} · {label}</h2>
       <p class="sub">
+        {#if rainy}
+          Each {areaName ? 'district' : 'state'}'s area-weighted average, over its IMD grid cells, of the number of days with at least 2.5 mm.
+          Compared with its own average over the 100 years before {sel.y}.
+        {:else}
         Area-weighted average of the IMD grid cells in each {areaName ? 'district' : 'state'}, in mm.
-        {#if mode === 'month'}Compared with each one's {np[0]}–{np[1]} normal for {MONTHS[sel.m - 1]}.{:else if mode === 'year'}Compared with each one's average over the 100 years before {sel.y}.{:else}A day is the 24 hours ending 08:30 IST.{/if}
+        {/if}
+        {#if rainy}{:else if mode === 'month'}Compared with each one's {np[0]}–{np[1]} normal for {MONTHS[sel.m - 1]}.{:else if mode === 'year'}Compared with each one's average over the 100 years before {sel.y}.{:else}A day is the 24 hours ending 08:30 IST.{/if}
       </p>
     </div>
-    <button class="glass dl" type="button" onclick={download} disabled={!sources}>Download CSV</button>
+    <button class="glass dl" type="button" onclick={download} disabled={!loaded}>Download CSV</button>
   </header>
 
   {#if failed}
     <p class="sub">Could not load the state data.</p>
-  {:else if !sources}
+  {:else if !loaded}
     <p class="sub">Loading {areaName ? `${areaName}'s districts` : 'state averages'}…</p>
   {:else}
     <div class="scroll">
@@ -130,8 +181,11 @@
         <thead>
           <tr>
             <th><button type="button" onclick={() => sortBy('name')}>{areaName ? 'District' : 'State'}{arrow('name')}</button></th>
-            <th class="num"><button type="button" onclick={() => sortBy('value')}>{mode === 'day' ? 'Rainfall' : 'Total'} (mm){arrow('value')}</button></th>
-            {#if mode === 'day'}
+            <th class="num"><button type="button" onclick={() => sortBy('value')}>{rainy ? 'Rainy days' : mode === 'day' ? 'Rainfall (mm)' : 'Total (mm)'}{arrow('value')}</button></th>
+            {#if rainy}
+              <th class="num"><button type="button" onclick={() => sortBy('ref')}>{refLabel}{arrow('ref')}</button></th>
+              <th class="num"><button type="button" onclick={() => sortBy('pct')}>Difference{arrow('pct')}</button></th>
+            {:else if mode === 'day'}
               <th>IMD category</th>
             {:else}
               <th class="num"><button type="button" onclick={() => sortBy('ref')}>{refLabel} (mm){arrow('ref')}</button></th>
@@ -144,7 +198,10 @@
             <tr class:top={r.top}>
               <td>{r.name}</td>
               <td class="num tabular">{mm(r.value)}</td>
-              {#if mode === 'day'}
+              {#if rainy}
+                <td class="num tabular">{mm(r.ref)}</td>
+                <td class="num tabular">{r.pct == null ? '—' : daysText(r.pct)}</td>
+              {:else if mode === 'day'}
                 <td>
                   {#if r.value != null}
                     {@const k = intensityOf(r.value)}

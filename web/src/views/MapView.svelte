@@ -1,10 +1,11 @@
 <script lang="ts">
   import * as data from '../lib/data';
   import { cellLat, cellLon } from '../lib/grid';
-  import { app, placeData, type MapMode } from '../lib/state.svelte';
+  import { app, placeData, type MapMode, type MapShow } from '../lib/state.svelte';
   import { regionTitle, type RegionInfo } from '../lib/regions';
   import {
-    DEPARTURE_COLORS, DEPARTURE_LEGEND, INTENSITY_LEGEND, intensityColor, MISSING_FILL, mmStepColor, MONTH_STEPS, stepLegend, YEAR_STEPS,
+    DEPARTURE_COLORS, DEPARTURE_LEGEND, INTENSITY_LEGEND, intensityColor, MISSING_FILL, mmStepColor, MONTH_STEPS, RAINY_LEGEND, RAINY_STEPS,
+    stepLegend, YEAR_STEPS,
   } from '../lib/colors';
   import {
     annualDeparture, dateFromIndex, MEAN_YEARS, dayIndex, daysInMonth, DEPARTURE_LABEL, departureCategory, fmtMm, fmtPct, formatDate, INTENSITY_LABEL,
@@ -12,12 +13,17 @@
   } from '../lib/domain';
   import { dilate, parseColor, rasterize, type RGBA } from '../lib/smooth';
   import StateTable from '../components/StateTable.svelte';
+  import RainyDaysChart from '../components/RainyDaysChart.svelte';
+  import { meanOfYearsBefore } from '../lib/stateTable';
 
   type Mode = MapMode;
   const mode = $derived(app.mapMode); // in app state so links can open a given map (?map=year-vs-mean)
   /** Year mode only: plain totals, or each cell's departure from its 100-year mean. */
   const show = $derived(app.mapShow);
   const dep = $derived(mode === 'year' && show === 'mean');
+  /** Year mode: each cell's number of rainy days (IMD: at least 2.5 mm), from maps/rainy_days.bin. */
+  const rainy = $derived(mode === 'year' && show === 'rainy');
+  const showOptions: [MapShow, string][] = [['total', 'Total'], ['mean', 'vs 100-yr mean'], ...(data.meta.has_rainy_days ? [['rainy', 'Rainy days'] as [MapShow, string]] : [])];
   const period = $derived(data.meanPeriod(dateFromIndex(app.day).y)); // the 100 years before the selected year
   const firstComparable = data.meta.first_year + MEAN_YEARS;
   const sel = $derived(dateFromIndex(app.day));
@@ -29,12 +35,19 @@
   let means = $state.raw<Float32Array | null>(null); // per-cell 100-year mean (mm), loaded for the "vs mean" map
   let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
   let token = 0;
+  let kind = ''; // what `values` holds (day tenths, month/year mm, rainy days): cleared when that changes
 
   $effect(() => {
     const m = mode, day = app.day, { y, m: mo } = dateFromIndex(day);
     const t = ++token;
     status = 'loading';
-    const p = m === 'day' ? data.loadDayMap(day) : m === 'month' ? data.loadMonthMap(y, mo) : data.loadYearMap(y);
+    const k = m === 'year' && rainy ? 'rainy' : m;
+    if (k !== kind) {
+      kind = k;
+      values = null; // don't show totals in rainy-day colours (or mm as days) while the new file loads
+      means = null;
+    }
+    const p = m === 'day' ? data.loadDayMap(day) : m === 'month' ? data.loadMonthMap(y, mo) : rainy ? data.loadRainyDaysMap(y) : data.loadYearMap(y);
     const withMean = dep && data.meanPeriod(y) != null;
     Promise.all([p, withMean ? data.loadAnnualMean(y) : null]).then(
       ([v, mn]) => {
@@ -57,14 +70,18 @@
       ? `Rainfall on ${formatDate(app.day, 'long')}`
       : mode === 'month'
         ? `${MONTHS[sel.m - 1]} ${sel.y} total`
-        : dep
+        : rainy
+          ? `${sel.y}: rainy days (days with at least 2.5 mm)`
+          : dep
           ? period
             ? `${sel.y} annual total against the 100 years before it (${period[0]}–${period[1]})`
             : `${sel.y}: no 100-year comparison (the record starts in ${data.meta.first_year})`
           : `${sel.y} annual total`),
   );
   const legend = $derived(
-    dep
+    rainy
+      ? RAINY_LEGEND
+      : dep
       ? DEPARTURE_LEGEND
       : mode === 'day'
       ? INTENSITY_LEGEND.map((l) => ({ label: l.label.replace(' rain', ''), color: l.color }))
@@ -80,8 +97,9 @@
       return p == null ? MISSING_FILL : DEPARTURE_COLORS[departureCategory(p)];
     }
     if (mode === 'day') return intensityColor(v[i]);
-    return mmStepColor(v[i], mode === 'month' ? MONTH_STEPS : YEAR_STEPS);
+    return mmStepColor(v[i], steps);
   }
+  const steps = $derived(rainy ? RAINY_STEPS : mode === 'month' ? MONTH_STEPS : YEAR_STEPS);
 
   /** How many cells (with a reliable mean) were at least 20% below it: IMD's "deficient" line. */
   const deficit = $derived.by(() => {
@@ -114,6 +132,19 @@
     const { m, d } = sel;
     app.setDay(dayIndex(y, m, Math.min(d, daysInMonth(y, m))));
   }
+
+  // ------------------------------------------------------------ rainy days: All India / state yearly averages (chart, headline)
+  let rainyAll = $state.raw<Uint16Array | null>(null);
+  $effect(() => {
+    if (rainy && !rainyAll && data.meta.has_regions) data.loadRainyRegions().then((a) => (rainyAll = a), () => {});
+  });
+  const rainyName = $derived(areaRef?.name ?? 'All India');
+  const rainySeries = $derived(
+    rainy && rainyAll ? data.rainyDaysOf(rainyAll, app.mapArea ? { kind: 'state', code: app.mapArea } : null) : null,
+  );
+  const rainyNow = $derived(
+    rainySeries ? { value: rainySeries[sel.y - data.meta.first_year] ?? null, mean: meanOfYearsBefore(rainySeries, sel.y) } : null,
+  );
 
   // ------------------------------------------------------------ projection
   const g = data.grid;
@@ -215,7 +246,7 @@
       const c = intensityColor(Math.round(v));
       return c ? rgba(c) : null;
     }
-    return rgba(mmStepColor(v, mode === 'month' ? MONTH_STEPS : YEAR_STEPS));
+    return rgba(mmStepColor(v, steps));
   }
 
   /** The shaded raster for the current field and map size (recomputed only when those change, not on hover). */
@@ -350,7 +381,7 @@
         : `${fmtMm(v, 0)} mm, 100-yr mean ${fmtMm(mean!, 0)} · ${fmtPct(p)} ${DEPARTURE_LABEL[departureCategory(p)]}`;
     } else if (v !== MISSING) {
       const mm = mmOf(v);
-      val = mode === 'day' ? `${fmtMm(mm)} mm · ${INTENSITY_LABEL[intensityOf(mm)]}` : `${fmtMm(mm, 0)} mm`;
+      val = rainy ? `${v} rainy day${v === 1 ? '' : 's'}` : mode === 'day' ? `${fmtMm(mm)} mm · ${INTENSITY_LABEL[intensityOf(mm)]}` : `${fmtMm(mm, 0)} mm`;
     }
     const where = data.regionIndex ? whereOf(id) : '';
     return { text: `${lat.toFixed(2)}°N, ${lon.toFixed(2)}°E${where ? ` (${where})` : ''} — ${val}`, id };
@@ -534,6 +565,15 @@
             ? ` in ${areaRef.name}`
             : ''} ({deficit.pct}%) got at least 20% less rain than their 100-year average
         </p>
+      {:else if rainy && rainyNow}
+        <p class="headline">
+          {#if rainyNow.value != null}
+            {rainyName} averaged <strong class="tabular">{rainyNow.value.toFixed(1)}</strong> rainy days in {sel.y}{#if rainyNow.mean != null}{' · '}<span
+                class="tabular">{rainyNow.mean.toFixed(1)} on average in the 100 years before ({sel.y - 100}–{sel.y - 1})</span>{/if}
+          {:else}
+            No {rainyName} average for {sel.y}: IMD's grid is missing a day for too many of its cells.
+          {/if}
+        </p>
       {:else if dep && tinyArea && period}
         <p class="headline small">
           {areaRef?.name} is smaller than the 27 km grid, so no grid cell lies mostly inside it. Its area-weighted average
@@ -557,8 +597,8 @@
       </div>
       {#if mode === 'year'}
         <div class="seg glass" role="group" aria-label="Show">
-          {#each [['total', 'Total'], ['mean', 'vs 100-yr mean']] as [k, label]}
-            <button type="button" aria-pressed={show === k} onclick={() => (app.mapShow = k as 'total' | 'mean')}>{label}</button>
+          {#each showOptions as [k, label]}
+            <button type="button" aria-pressed={show === k} onclick={() => (app.mapShow = k)}>{label}</button>
           {/each}
         </div>
       {/if}
@@ -618,8 +658,8 @@
     </div>
 
     <aside class="panel glass legend-panel" aria-label="Legend">
-      <h2>{dep ? 'Against the mean' : mode === 'day' ? 'Daily rain' : mode === 'month' ? 'Monthly total' : 'Annual total'}</h2>
-      <p class="sub">{dep ? (period ? `% from the ${period[0]}–${period[1]} mean` : `Available from ${firstComparable}`) : mode === 'day' ? 'IMD categories' : 'millimetres'}</p>
+      <h2>{rainy ? 'Rainy days' : dep ? 'Against the mean' : mode === 'day' ? 'Daily rain' : mode === 'month' ? 'Monthly total' : 'Annual total'}</h2>
+      <p class="sub">{rainy ? 'days in the year with at least 2.5 mm' : dep ? (period ? `% from the ${period[0]}–${period[1]} mean` : `Available from ${firstComparable}`) : mode === 'day' ? 'IMD categories' : 'millimetres'}</p>
       <ul>
         {#each legend as l}
           <li>
@@ -639,15 +679,20 @@
           <button type="button" aria-pressed={app.mapStyle === k} onclick={() => (app.mapStyle = k as 'smooth' | 'grid')}>{label}</button>
         {/each}
       </div>
-      <button class="glass jump" type="button" onclick={() => document.getElementById('state-averages')?.scrollIntoView({ behavior: 'smooth' })}>
-        {app.mapArea ? 'District averages ↓' : 'State averages ↓'}
+      <button class="glass jump" type="button" onclick={() => document.getElementById(rainySeries ? 'rainy-chart' : 'state-averages')?.scrollIntoView({ behavior: 'smooth' })}>
+        {rainySeries ? (app.mapArea ? 'Chart & districts ↓' : 'Chart & states ↓') : app.mapArea ? 'District averages ↓' : 'State averages ↓'}
       </button>
       <p class="hint">Click the map to open that place in Overview.</p>
     </aside>
   </div>
   </div>
 
-  <StateTable {mode} day={app.day} area={app.mapArea} />
+  {#if rainySeries}
+    <div id="rainy-chart">
+      <RainyDaysChart values={rainySeries} year={sel.y} name={rainyName} onpick={setYear} />
+    </div>
+  {/if}
+  <StateTable {mode} {show} day={app.day} area={app.mapArea} />
 </section>
 
 <style>

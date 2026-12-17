@@ -287,6 +287,12 @@ def main():
     mask_union = np.zeros(NLAT * NLON, bool)
     raw_partial = {}
     a_err = a_missing_bad = a_n = e_err = e_n = e_bad_absent = 0
+    # (i) rainy days: every cell and year, recounted from the raw values (>= 2.5 mm; 65535 if any day is missing)
+    rainy = load(data / "maps" / "rainy_days.bin", "<u2") if meta.get("has_rainy_days") else None
+    rainy_ok_size = rainy is not None and rainy.size == n_years * n_cells
+    if rainy_ok_size:
+        rainy = rainy.reshape(n_years, n_cells)
+    i_bad = 0
     for y in raw_years:
         tindex, rain = read_raw(raw_dir / f"RF25_ind{y}_rfp25.nc")
         flat = rain.reshape(len(tindex), -1)
@@ -295,6 +301,12 @@ def main():
         ndays = int(valid.any(axis=1).sum())
         if ndays < day_index(y + 1) - day_index(y):
             raw_partial[y] = ndays
+        if rainy_ok_size and first <= y <= last:
+            lv = flat[:, land]
+            gap = ~(lv >= 0)
+            short = len(tindex) < day_index(y + 1) - day_index(y)
+            want = np.where(gap.any(axis=0) | short, MISSING, ((lv >= 2.5) & ~gap).sum(axis=0))
+            i_bad += int((rainy[y - first] != want).sum())
         for d, ci in pairs:
             if year_of(d) != y:
                 continue
@@ -330,6 +342,23 @@ def main():
           f"{a_n} pairs, {a_err} value errors, {a_missing_bad} missing-value errors")
     check("e india.bin matches cos(lat)-weighted mean (+-0.1 mm)", e_err == 0 and e_bad_absent == 0,
           f"{e_n} days, {e_err} errors, {e_bad_absent} wrong missing flags")
+
+    if meta.get("has_rainy_days"):
+        absent_rows = [y - first for y in range(first, last + 1) if y not in raw_years]
+        i_bad += int((rainy[absent_rows] != MISSING).sum()) if rainy_ok_size else 0
+        check("i1 maps/rainy_days.bin = days with raw >= 2.5 mm, every cell and year", rainy_ok_size and i_bad == 0,
+              f"{i_bad} wrong (cell, year) counts" if rainy_ok_size else "wrong size")
+        reg = load(data / "regions" / "rainy_days.bin", "<u2")
+        if rainy_ok_size and reg.size % n_years == 0:
+            reg = reg.reshape(-1, n_years)
+            ok = rainy != MISSING
+            num = (np.where(ok, rainy, 0) * w).sum(axis=1)
+            den = (ok * w).sum(axis=1)
+            want = np.where(den / w.sum() >= 0.9, np.rint(num / np.maximum(den, 1e-12) * 10), MISSING)
+            check("i2 regions/rainy_days.bin All India = cos(lat)-weighted mean of cell counts (tenths)",
+                  np.array_equal(reg[0], want), f"{int((reg[0] != want).sum())} years differ")
+        else:
+            check("i2 regions/rainy_days.bin size", False, f"{reg.size} values")
 
     # --- daily maps (c) ---
     daily_dir = data / "maps" / "daily"

@@ -7,7 +7,7 @@ export type TablePeriod = { kind: 'day'; day: number } | { kind: 'month'; y: num
 export interface PeriodValue {
   value: number | null; // mm (day: that day; month/year: total)
   ref: number | null; // month: 1971–2020 normal; year: mean of the 100 years before; day: none
-  pct: number | null; // % departure of value from ref
+  pct: number | null; // % departure of value from ref (rainy days: the difference in days)
 }
 
 const YEARS_BEFORE = 100;
@@ -21,14 +21,26 @@ const normalsCache = new WeakMap<Series, (number | null)[]>();
 export function hundredYearMean(s: Series, y: number, lastYear: number): number | null {
   let totals = annualCache.get(s);
   if (!totals) annualCache.set(s, (totals = annualTotals(s, lastYear)));
+  return meanOfYearsBefore(totals, y);
+}
+
+/** Mean of `perYear` (index 0 = START_YEAR) over the 100 years before `y`; null before START_YEAR + 100 or with < 95 values. */
+export function meanOfYearsBefore(perYear: (number | null)[], y: number): number | null {
   const y0 = y - YEARS_BEFORE;
   if (y0 < START_YEAR) return null;
   let sum = 0, n = 0;
   for (let k = y0; k < y; k++) {
-    const t = totals[k - START_YEAR];
+    const t = perYear[k - START_YEAR];
     if (t != null) { sum += t; n++; }
   }
   return n >= MIN_YEARS ? sum / n : null;
+}
+
+/** Rainy days in `y` for one region (average days per year, index 0 = START_YEAR), its 100-year mean and the difference in days. */
+export function rainyValue(perYear: (number | null)[], y: number): PeriodValue {
+  const value = perYear[y - START_YEAR] ?? null;
+  const ref = meanOfYearsBefore(perYear, y);
+  return { value, ref, pct: value == null || ref == null ? null : Math.round((value - ref) * 10) / 10 };
 }
 
 export function periodValue(s: Series, p: TablePeriod, normalPeriod: [number, number], lastYear: number): PeriodValue {
