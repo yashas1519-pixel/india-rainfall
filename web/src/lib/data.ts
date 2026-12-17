@@ -6,7 +6,7 @@ import { buildGrid, cellKey, locate, type Grid, type GridSpec } from './grid';
 import { KIND_LABEL, indexEntry, type Indexed, type PlaceEntry } from './places';
 import { cleanIndex, findRegion, isPlaceholder, regionCells, type RegionIndex, type RegionInfo, type RegionKey } from './regions';
 import {
-  annualTotals, cellMeans, dateFromIndex, MEAN_YEARS, meanWindow, daysInMonth, departureCategory, departurePct, monthStats,
+  annualTotals, cellMeans, dateFromIndex, MEAN_YEARS, meanWindow, MISSING, daysInMonth, departureCategory, departurePct, monthStats,
   monthlyTotals, normalsFromSeries, valueAt, yearStats, type Departure, type Series,
 } from './domain';
 
@@ -29,6 +29,8 @@ export interface Meta {
   normal_years_used: number[];
   has_regions: boolean;
   has_places: boolean;
+  /** maps/rainy_days.bin and regions/rainy_days.bin exist (pipeline/build_rainy_days.py) */
+  has_rainy_days?: boolean;
   built_at: string;
   source: string;
   citation: string;
@@ -160,6 +162,41 @@ export async function loadYearMap(y: number): Promise<Uint16Array> {
   const n = meta.n_cells, k = y - meta.first_year;
   if ((k + 1) * n > all.length) throw new NotFoundError(`annual ${y}`);
   return all.subarray(k * n, (k + 1) * n);
+}
+
+/** All cells' rainy days (days with at least 2.5 mm) in year `y`: whole days, 65535 = a day missing. */
+export async function loadRainyDaysMap(y: number): Promise<Uint16Array> {
+  const all = new Uint16Array(await fetchBin('maps/rainy_days.bin'));
+  const n = meta.n_cells, k = y - meta.first_year;
+  if (k < 0 || (k + 1) * n > all.length) throw new NotFoundError(`rainy days ${y}`);
+  return all.subarray(k * n, (k + 1) * n);
+}
+
+let rainyRegionsP: Promise<Uint16Array> | null = null;
+/** regions/rainy_days.bin: [India, states…, districts…] x years, tenths of a day (65535 = no value). */
+export function loadRainyRegions(): Promise<Uint16Array> {
+  if (!rainyRegionsP) {
+    rainyRegionsP = fetchBin('regions/rainy_days.bin').then((b) => new Uint16Array(b));
+    rainyRegionsP.catch(() => (rainyRegionsP = null)); // retry on a later visit
+  }
+  return rainyRegionsP;
+}
+/**
+ * Average rainy days per year (index 0 = first_year) for All India (key null), a state or a district: the
+ * area-weighted mean of its cells' counts, as in pipeline/build_rainy_days.py. Null if the unit is unknown.
+ */
+export function rainyDaysOf(all: Uint16Array, key: RegionKey | null): (number | null)[] | null {
+  const ny = meta.last_year - meta.first_year + 1;
+  let u = 0;
+  if (key) {
+    const idx = regionIndex;
+    if (!idx) return null;
+    const k = key.kind === 'state' ? idx.states.findIndex((s) => s.code === key.code) : idx.districts.findIndex((d) => d.code === key.code);
+    if (k < 0) return null;
+    u = key.kind === 'state' ? 1 + k : 1 + idx.states.length + k;
+  }
+  if ((u + 1) * ny > all.length) return null;
+  return Array.from(all.subarray(u * ny, (u + 1) * ny), (v) => (v === MISSING ? null : v / 10));
 }
 
 /** Comparison window for year `y` on the "vs mean" map: the 100 years before it, or null before 2001. */

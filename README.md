@@ -51,6 +51,9 @@ It's a free static website with no server and no login.
     In Year mode, **vs 100-yr mean** colours each cell by how far its annual total was from its average over the 100 years
     before that year (from 2001, when 100 earlier years exist). Link straight to it with
     `?view=map&map=year-vs-mean&date=2025-12-31`.
+    **Rainy days** maps how many days each cell had at least 2.5 mm (IMD's rainy day) in any year from 1901, with a
+    chart of the yearly average for India or the chosen state (1901–2025) and a table by state or district against the
+    100 years before. Link: `?view=map&map=rainy-days&date=2025-12-31`.
   - **Calendar:** date picker and quick jumps.
   - **About:** sources, caveats and licences.
 - **Guided tour** for first-time visitors. Replay it with the **?** button.
@@ -84,6 +87,7 @@ geoBoundaries + GeoNames ───────────── pipeline/downlo
 raw/       ─ build_shards.py  ─► data/v2025/cells/ maps/ regions/india.bin   (one file per grid cell, per month, …)
 external/  ─ build_regions.py ─► data/v2025/regions/state|district/         (area-weighted averages)
            ─ build_places.py  ─► data/v2025/places/                         (search index, sharded by first letters)
+raw/ + regions ─ build_rainy_days.py ─► data/v2025/maps/rainy_days.bin, regions/rainy_days.bin
              verify.py        ─► checks everything against the raw IMD files
 
 web/ (Svelte) ─ npm run site ─► site/ = app + data ─ npm run deploy ─► Cloudflare (free static hosting)
@@ -120,6 +124,9 @@ cd india-rainfall
    unzip data-v2025.zip
    ```
 
+   The zip predates the Map's **Rainy days** view. Without its two files (step 5a below, which needs the raw IMD files)
+   the site works as before and simply doesn't offer that option.
+
 2. Start the website:
 
    ```bash
@@ -146,6 +153,7 @@ Then run these in order from the repository root:
 | 3. Cells, maps, all-India | `python3 -I pipeline/build_shards.py` | ~1 min | `data/v2025/` |
 | 4. Districts and states | `python3 -I pipeline/build_regions.py` | ~30 s | `data/v2025/regions/` |
 | 5. Place search | `python3 -I pipeline/build_places.py` | ~15 s | `data/v2025/places/` |
+| 5a. Rainy days per year | `python3 -I pipeline/build_rainy_days.py` | ~5 s | `data/v2025/maps/rainy_days.bin`, `regions/rainy_days.bin` |
 | 5b. Map boundaries (only if they change) | `python3 -I pipeline/build_boundaries.py` | ~40 s | `web/public/geo/india-boundaries.json` (committed) |
 | 6. Check everything | `python3 -I pipeline/verify.py` | ~10 s | exits 0 if all checks pass |
 
@@ -211,6 +219,7 @@ npm --prefix web run deploy        # builds, assembles site/, uploads only chang
 │   ├── build_shards.py           raw/ → data/v2025: cells/, maps/, grid.bin, regions/india.bin, meta.json
 │   ├── build_regions.py          district/state area weights and averages → data/v2025/regions/
 │   ├── build_places.py           place-name search index → data/v2025/places/
+│   ├── build_rainy_days.py       rainy days (≥ 2.5 mm) per cell, state and district per year → data/v2025/
 │   ├── verify.py                 checks the built data against the raw files
 │   ├── FORMAT.md                 exact data format: the contract between pipeline and web
 │   └── requirements.txt
@@ -257,7 +266,7 @@ When IMD publishes a new year (e.g. 2026):
 
 1. In `pipeline/download.py`, set `LAST = 2026` and run it. It only fetches the new year.
 2. In `pipeline/build_shards.py`, set `LAST_YEAR = 2026`. Use a new data folder name so browsers don't mix old and new files,
-   e.g. `--out data/v2026`, with `"version": "v2026"`. The default `--data` paths in `build_regions.py`, `build_places.py` and `verify.py` need the same change.
+   e.g. `--out data/v2026`, with `"version": "v2026"`. The default `--data` paths in `build_regions.py`, `build_places.py`, `build_rainy_days.py` and `verify.py` need the same change.
 3. Run steps 3–6 above.
 4. In `web/src/lib/data.ts`, set `DATA_VERSION = 'v2026'`, then deploy.
 

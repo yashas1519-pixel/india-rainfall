@@ -72,7 +72,10 @@
           {#each departure as [range, label]}<tr><td class="tabular">{range}</td><td>{label}</td></tr>{/each}
         </tbody>
       </table>
-      <p class="sub">A rainy day has at least 2.5 mm. A heavy-rain day has at least 64.5 mm.</p>
+      <p class="sub">
+        A rainy day has at least 2.5 mm. A heavy-rain day has at least 64.5 mm. The Map's Rainy days view counts them in
+        IMD's unrounded values; a state's or district's figure is the area-weighted average of its grid cells' counts.
+      </p>
     </article>
 
     <article class="panel glass">
